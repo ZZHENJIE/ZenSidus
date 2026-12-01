@@ -15,13 +15,18 @@ use protocol::Channels;
 pub struct HubDiff {
     pub subscribe: StockSubscription,
     pub unsubscribe: StockSubscription,
+    /// 上游新闻流订阅变更:`Some(true)` = 0→≥1 订阅全市场新闻(`*`);
+    /// `Some(false)` = ≥1→0 退订全市场新闻;`None` = 无需变更。
+    pub news: Option<bool>,
 }
 
 impl HubDiff {
-    /// 测试判定差量为空(生产路径按 sub/unsub 各自非空下发)。
+    /// 测试判定差量为空(生产路径按 sub/unsub/news 各自非空下发)。
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        subscription_is_empty(&self.subscribe) && subscription_is_empty(&self.unsubscribe)
+        subscription_is_empty(&self.subscribe)
+            && subscription_is_empty(&self.unsubscribe)
+            && self.news.is_none()
     }
 }
 
@@ -45,6 +50,8 @@ pub struct SubscriptionHub {
     /// 订阅了新闻通道的 client(News 无 symbol,客户端级开关;
     /// Subscribe/Unsubscribe 携带 NEWS 位即加/退,断开清理)。
     news: BTreeSet<u64>,
+    /// 已发给上游新闻流的订阅状态(`true` = 已发 `subscribe_all`)。
+    upstream_news: bool,
     /// 已发给上游的并集镜像(diff 的基准)。
     upstream: HashMap<String, Channels>,
 }
@@ -178,6 +185,11 @@ impl SubscriptionHub {
         diff.unsubscribe.daily_bars = subset(&old.daily_bars, &new.daily_bars);
 
         self.upstream = union;
+
+        let want_news = !self.news.is_empty();
+        diff.news = (want_news != self.upstream_news).then_some(want_news);
+        self.upstream_news = want_news;
+
         diff
     }
 
@@ -316,24 +328,37 @@ mod tests {
         assert!(hub.subscribed(1, "AAPL", Channels::TRADES), "其余位保留");
     }
 
-    /// 新闻通道订阅:NEWS 位按客户端加/退,断开清理;不影响股票通道。
+    /// 新闻通道订阅:NEWS 位按客户端加/退,断开清理;不影响股票通道;
+    /// 上游 `diff.news` 按 0→≥1 / ≥1→0 引用计数驱动。
     #[test]
     fn news_subscription_tracks_client() {
         let mut hub = SubscriptionHub::new();
-        hub.apply_subscribe(1, &symbols(&[]), Channels::NEWS);
+        let diff = hub.apply_subscribe(1, &symbols(&[]), Channels::NEWS);
         assert!(hub.news_wants(1), "空符号列表 + NEWS 位 = 订阅新闻");
+        assert_eq!(diff.news, Some(true), "首个新闻订阅者触发上游 subscribe_all");
 
-        hub.apply_subscribe(1, &symbols(&["AAPL"]), Channels::QUOTES);
+        let diff = hub.apply_subscribe(2, &symbols(&[]), Channels::NEWS);
+        assert!(hub.news_wants(2));
+        assert_eq!(diff.news, None, "第二个新闻订阅者不重复向上游订阅");
+
+        let diff = hub.apply_subscribe(1, &symbols(&["AAPL"]), Channels::QUOTES);
         assert!(hub.subscribed(1, "AAPL", Channels::QUOTES));
-        hub.apply_unsubscribe(1, &symbols(&[]), Channels::NEWS);
+        assert_eq!(diff.news, None);
+
+        let diff = hub.apply_unsubscribe(1, &symbols(&[]), Channels::NEWS);
         assert!(!hub.news_wants(1), "NEWS 位退订");
+        assert_eq!(diff.news, None, "客户端 2 仍在订阅,上游不退订");
         assert!(
             hub.subscribed(1, "AAPL", Channels::QUOTES),
             "股票通道不受新闻退订影响"
         );
 
-        hub.apply_subscribe(2, &symbols(&[]), Channels::NEWS);
-        hub.remove_client(2);
+        let diff = hub.remove_client(2);
         assert!(!hub.news_wants(2), "断开清理新闻订阅");
+        assert_eq!(
+            diff.news,
+            Some(false),
+            "最后一个新闻订阅者离开触发上游 unsubscribe_all"
+        );
     }
 }

@@ -91,6 +91,9 @@ pub struct Hub {
     /// Wanted symbols per consumer. The wire subscription is the union
     /// (quotes: the union over consumers that opted in).
     subscribers: BTreeMap<EntityId, SymbolWish>,
+    /// Consumers wanting the market-wide NEWS channel (refcounted: 0→1 sends
+    /// `Subscribe(NEWS)`, 1→0 sends `Unsubscribe(NEWS)`, replayed on connect).
+    news_subscribers: BTreeSet<EntityId>,
     /// Bumped on every teardown. Watcher tasks capture it and bail when it
     /// has moved on, so a manual `disconnect` reliably discards stale events.
     epoch: u64,
@@ -113,6 +116,7 @@ impl Hub {
             server: None,
             runtime,
             subscribers: BTreeMap::new(),
+            news_subscribers: BTreeSet::new(),
             epoch: 0,
             watchers: Vec::new(),
         }
@@ -406,6 +410,30 @@ impl Hub {
         }
     }
 
+    /// Register or remove `subscriber` on the market-wide NEWS channel. Only
+    /// 0→1 / 1→0 transitions go on the wire; while disconnected the set is
+    /// still updated and replayed on the next `Connected` event.
+    pub fn set_news(&mut self, subscriber: EntityId, want: bool) {
+        let was_wanted = !self.news_subscribers.is_empty();
+        if want {
+            self.news_subscribers.insert(subscriber);
+        } else {
+            self.news_subscribers.remove(&subscriber);
+        }
+        let now_wanted = !self.news_subscribers.is_empty();
+        if was_wanted == now_wanted {
+            return;
+        }
+        let Some(server) = self.server.as_ref() else {
+            return;
+        };
+        if now_wanted {
+            server.subscribe(Vec::new(), Channels::NEWS);
+        } else {
+            server.unsubscribe(Vec::new(), Channels::NEWS);
+        }
+    }
+
     /// Re-send the full unions (first connect or reconnect replay).
     fn replay_subscriptions(&self) {
         let Some(server) = self.server.as_ref() else {
@@ -418,6 +446,9 @@ impl Hub {
         }
         if !quotes.is_empty() {
             server.subscribe(quotes, Channels::QUOTES);
+        }
+        if !self.news_subscribers.is_empty() {
+            server.subscribe(Vec::new(), Channels::NEWS);
         }
     }
 

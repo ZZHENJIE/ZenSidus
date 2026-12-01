@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use crate::data::api::Cell;
 use crate::tr;
 use crate::utils::{settings, state::AppState};
-use crate::widgets::datatable::{self, DataPage};
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec, DataPage};
 use gpui_kit::{
     App, Context, IntoElement, Pixels, Window,
     component::table::{Column, ColumnSort, TableDelegate, TableState},
@@ -29,6 +29,8 @@ pub struct StockScreenerDelegate {
     /// sort's three-state "Default" step restores this.
     unsorted: Vec<Vec<Cell>>,
     columns: Vec<Column>,
+    col_specs: Vec<ColumnSpec>,
+    cols: AutoColumns,
 }
 
 impl StockScreenerDelegate {
@@ -40,6 +42,8 @@ impl StockScreenerDelegate {
             page: DataPage::default(),
             unsorted: Vec::new(),
             columns: Vec::new(),
+            col_specs: Vec::new(),
+            cols: AutoColumns::default(),
         };
         this.sync_with_settings(cx);
         this
@@ -98,9 +102,26 @@ impl StockScreenerDelegate {
     /// column groups are a construction-time snapshot.
     pub fn set_data(&mut self, headers: Vec<String>, rows: Vec<Vec<Cell>>) {
         self.columns = Self::columns(&headers);
+        self.col_specs = self
+            .columns
+            .iter()
+            .map(|col| Self::spec_for_header(&col.name))
+            .collect();
+        self.cols.resync(&self.col_specs);
         self.unsorted = rows.clone();
         self.page.rows = rows;
         self.page.is_loading = false;
+    }
+
+    fn spec_for_header(name: &str) -> ColumnSpec {
+        match name {
+            "Company" | "Industry" | "Sector" => ColumnSpec::flex(130., 2.0),
+            "No." | "Ticker" => ColumnSpec::flex(60., 0.6),
+            _ => {
+                let min = (name.chars().count() as f32 * 7.5 + 28.0).clamp(72.0, 140.0);
+                ColumnSpec::flex(min, 1.0)
+            }
+        }
     }
 
     /// The export's Ticker column (by header), when the preset includes it —
@@ -184,6 +205,16 @@ impl StockScreenerDelegate {
     }
 }
 
+impl AutoWidthTable for StockScreenerDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, self.col_specs.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &self.col_specs)
+    }
+}
+
 impl TableDelegate for StockScreenerDelegate {
     /// Fit to the widest drawn cell or header; the table adds the cell
     /// padding and clamps to the column's min/max on top of this.
@@ -212,7 +243,9 @@ impl TableDelegate for StockScreenerDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        self.columns[col_ix].clone()
+        self.columns[col_ix]
+            .clone()
+            .width(self.cols.width_for(col_ix, &self.col_specs))
     }
 
     fn loading(&self, _cx: &App) -> bool {
@@ -267,6 +300,17 @@ impl TableDelegate for StockScreenerDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
+        // Mirror sort state onto `self.columns` so `TableState::refresh` on a
+        // later panel resize preserves the active sort arrow.
+        for (ix, col) in self.columns.iter_mut().enumerate() {
+            if col.sort.is_some() {
+                col.sort = Some(if ix == col_ix {
+                    sort
+                } else {
+                    ColumnSort::Default
+                });
+            }
+        }
         if sort == ColumnSort::Default {
             self.page.rows = self.unsorted.clone();
             cx.notify();

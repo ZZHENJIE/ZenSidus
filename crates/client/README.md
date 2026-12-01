@@ -26,8 +26,9 @@
 - **股票筛选器**:Finviz 预设导出为表格;**Table | K 线 Tabs** 切换——K 线视图用
   虚拟滚动列表按需渲染+按需拉取每个 Ticker 的图表(需结果包含 Ticker 列),
   周期可切,静态历史
-- **工具窗口**:ETF 联价器(关联参数放对话框,窗口内 ETF 现价 ⇄ 指数价格正推/反推,
-  开盘价有值即计算、日线/快照自动回填,参数与输入按实例记忆);小时钟(网络时间)
+- **工具窗口**:ETF 联价器(关联参数放对话框,开盘价手动设置、纯 Quote 订阅,窗口内
+  三行三列显示指数与 ETF 实时 Bid/Ask 及对应 ETF Bid/Ask 的两个破点价位,两偏移共同
+  叠加到算出的指数价,参数按实例即时落盘);小时钟(网络时间)
 - **数据接入**:全部经自建 server(唯一对外 TCP 连接,可选 TLS;TOTP 动态码 +
   会话令牌认证,断线自动重连):RPC = 筛选导出/经济·财报·IPO 日历/翻译/代码搜索/
   历史 Bars/快照;推送 = Quote/Trade/Bar(分钟+日线)/News,多面板同标的共享一条
@@ -73,9 +74,10 @@ src/
 │   └── watchlist.rs 等    # 其余面板各自一个文件,全部手写(无宏);数据在 widgets/datatable 的 delegate
 ├── widgets.rs            # 小元素助手(icon_button)+ 子模块声明
 ├── widgets/
-│   ├── datatable.rs      # 表格 delegate 入口 + Loadable/load_rows/时间格式等公共逻辑
-│   ├── datatable/        # 各表 delegate:trades / quote(单侧 Top of Book) /
-│   │   │                 #   watchlist / screener/{stock,market} / news/{stock,market} /
+│   ├── datatable.rs      # 表格 delegate 入口 + Loadable/load_rows/table_render(自适应列宽)等公共逻辑
+│   ├── datatable/        # layout.rs(ColumnSpec/AutoColumns/AutoWidthTable 响应式列宽) +
+│   │   │                 #   各表 delegate:trades / quote(单侧 Top of Book) / watchlist /
+│   │   │                 #   screener/{stock,market} / news/{stock,market} /
 │   │   │                 #   calendar/{economic,earnings,ipo}
 │   ├── kline.rs + kline/  # K 线图组件(纯自定义):state(KlineState/Timeframe)+
 │   │                     #   element(绘制+交互)+ scale(纯函数,单测);kline.rs 含
@@ -129,7 +131,8 @@ src/
 
 `NAME` 是持久化布局中的标识,**一旦发布不可更改**。需要拉远程数据的面板把
 delegate 放 `widgets/datatable/`(日历/新闻/筛选器族的进对应族子目录并在族根声明)、
-实现 `Loadable`,`refresh` 里调 `load_rows`。面板状态(非布局)变更后要落盘时调
+实现 `Loadable` 与 `AutoWidthTable`(用 `AutoColumns` + `ColumnSpec` 接入面板宽度自适应
+列宽),`refresh` 里调 `load_rows`。面板状态(非布局)变更后要落盘时调
 `windows::persist_window_dock(window.window_handle(), cx)`(**必须 `cx.defer`**)。
 
 ### 新增窗口
@@ -164,9 +167,10 @@ SettingsWindow::open(cx);
 
 跨窗口共用的放 `widgets/dialog/x.rs`,写 `open_x_dialog(window, cx, …)` 并在
 `widgets/dialog.rs` 导出;只服务一个窗口的放该窗口目录下(如 `windows/etf_linkcalc/params_dialog.rs`)。
-输入实体在 `open_dialog` 之前创建,脚注用 `dialog_footer`,Enter 确认订阅
-`InputEvent::PressEnter`(固定长度数字码用 `OtpInput`,填满即 `OtpEvent::Complete`),
-宽度显式 `dialog.width(px(N))`。
+输入实体在 `open_dialog` 之前创建,脚注用 `dialog_footer`,同时绑定 `dialog.on_ok(...)`
+兜底焦点不在输入框时的 Enter;输入框 Enter 确认订阅 `InputEvent::PressEnter` 时直接在
+`cx` 提交再 `cx.defer` 关窗(防窗口 update 重入丢提交,并加防重入标记);固定长度数字码用
+`OtpInput`(填满即 `OtpEvent::Complete`),宽度显式 `dialog.width(px(N))`。
 
 ### 添加图标
 

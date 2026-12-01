@@ -24,8 +24,9 @@ use super::{LinkParams, number_input, parse_f64};
 use crate::tr;
 use crate::widgets::dialog::dialog_footer;
 
-/// The dialog's commit, shared by the footer button and Enter in any field.
-type Commit = Rc<dyn Fn(&mut Window, &mut App)>;
+/// The dialog's value-commit callback, shared by the footer button, Dialog's
+/// `Confirm` action (`on_ok`), and Enter in any field.
+type ApplyValues = Rc<dyn Fn(&mut App)>;
 
 /// Open the form seeded with `current`. `on_confirm` receives the edited
 /// link; the dialog closes right after.
@@ -62,8 +63,13 @@ pub(super) fn open_params_dialog(
     let is_short = Rc::new(Cell::new(current.is_short));
     let window_handle = window.window_handle();
 
-    // One commit path for the footer button and Enter in any field.
-    let commit: Commit = Rc::new({
+    // One guarded commit path for the footer button, Dialog `on_ok` (Enter
+    // outside an input), and `PressEnter` inside any input. Guarding with
+    // `committed` keeps Enter from applying twice if both `PressEnter` and
+    // `Dialog::Confirm` run.
+    let committed = Rc::new(Cell::new(false));
+    let apply_values: ApplyValues = Rc::new({
+        let committed = committed.clone();
         let index_symbol = index_symbol.clone();
         let etf_symbol = etf_symbol.clone();
         let multiple = multiple.clone();
@@ -72,7 +78,10 @@ pub(super) fn open_params_dialog(
         let index_offset = index_offset.clone();
         let long_short_offset = long_short_offset.clone();
         let is_short = is_short.clone();
-        move |window: &mut Window, cx: &mut App| {
+        move |cx: &mut App| {
+            if committed.replace(true) {
+                return;
+            }
             let params = LinkParams {
                 index_symbol: symbol_value(&index_symbol.read(cx).value()),
                 etf_symbol: symbol_value(&etf_symbol.read(cx).value()),
@@ -86,7 +95,6 @@ pub(super) fn open_params_dialog(
                 long_short_offset: parse_f64(&long_short_offset.read(cx).value()),
             };
             on_confirm(params, cx);
-            window.close_dialog(cx);
         }
     });
 
@@ -99,11 +107,16 @@ pub(super) fn open_params_dialog(
         &index_offset,
         &long_short_offset,
     ] {
-        let commit = commit.clone();
+        let apply_values = apply_values.clone();
         cx.subscribe(input, move |_, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                let commit = commit.clone();
-                let _ = window_handle.update(cx, move |_, window, cx| commit(window, cx));
+                // Commit directly on `cx` (never inside `window_handle.update`,
+                // which fails with re-entrancy while the window is dispatching
+                // the key event), then defer closing the dialog.
+                apply_values(cx);
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| window.close_dialog(cx));
+                });
             }
         })
         .detach();
@@ -143,13 +156,24 @@ pub(super) fn open_params_dialog(
         };
         let short = is_short.get();
         let confirm = {
-            let commit = commit.clone();
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| commit(window, cx)
+            let apply_values = apply_values.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                apply_values(cx);
+                window.close_dialog(cx);
+            }
+        };
+        let on_ok = {
+            let apply_values = apply_values.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                apply_values(cx);
+                true
+            }
         };
 
         dialog
             .title(tr!("app.etf_linkcalc.params_title"))
             .width(px(420.))
+            .on_ok(on_ok)
             .child(
                 v_flex()
                     .gap_3()

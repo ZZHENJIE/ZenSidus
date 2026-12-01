@@ -216,10 +216,10 @@ app:
     short: 做空
     index_open: 指数开盘价
     etf_open: ETF 开盘价
-    opens_desc: 计算所用开盘价——日线会自动回填,可随时手动修改
+    opens_desc: 计算所用开盘价，由用户手动设置
     index_offset: 指数偏移值
     long_short_offset: 多空偏移值
-    offsets_desc: 偏移均可为负:指数偏移叠加到算出的指数价,多空偏移按方向加到 Bid 或 Ask 一侧
+    offsets_desc: 偏移均可为负:指数偏移与多空偏移共同叠加到算出的指数价上
 
   # ── 窗口文案:小时钟 ──────────────────────────────────────────────────
   small_clock:

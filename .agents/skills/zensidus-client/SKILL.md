@@ -1,6 +1,6 @@
 ---
 name: zensidus-client
-description: 'Architecture, conventions and hard-won pitfalls of the ZenSidus client crate (crates/client): window management (AppWindow/DockWindow, singleton vs multi-instance, WindowRegistry, persistence, gpui-kit Root wrapper, the main-window quit dialog), the dock panel system (hand-written Panel trait with DataEntity/refresh, no macro), the data layer (crates/client/src/data.rs: DataRequest fetch orchestration, data/api typed RPC queries, data/stream StreamHandle+NewsPump subscription encapsulation, data/format shared formatters — the panels'"'"' only data outlet; panels never touch protocol/ServerClient/hub), widgets/dialog + widgets/datatable conventions (DataPage, typed screener cells + column sorting), status bar/message center, settings persistence, i18n/theme. Use when touching any file under crates/client — adding windows or panels or dialogs, changing window open/close/persistence behavior, wiring server data into panels, or debugging "window not found", dialogs crashing the app, layouts not restoring, settings being reset, or "already being updated" reentrancy. For the server crate see the zensidus-server skill.'
+description: 'Architecture, conventions and hard-won pitfalls of the ZenSidus client crate (crates/client): window management (AppWindow/DockWindow, singleton vs multi-instance, WindowRegistry, persistence, gpui-kit Root wrapper, the main-window quit dialog), the dock panel system (hand-written Panel trait with DataEntity/refresh, no macro), the data layer (crates/client/src/data.rs: DataRequest fetch orchestration, data/api typed RPC queries, data/stream StreamHandle+NewsPump subscription encapsulation, data/format shared formatters — the panels'"'"' only data outlet; panels never touch protocol/ServerClient/hub), widgets/dialog + widgets/datatable conventions (DataPage, AutoColumns/AutoWidthTable responsive column widths, typed screener cells + column sorting), status bar/message center, settings persistence, i18n/theme. Use when touching any file under crates/client — adding windows or panels or dialogs, changing window open/close/persistence behavior, wiring server data into panels, or debugging "window not found", dialogs crashing the app, layouts not restoring, settings being reset, or "already being updated" reentrancy. For the server crate see the zensidus-server skill.'
 ---
 
 # ZenSidus Client (crates/client)
@@ -107,8 +107,10 @@ crates/client/src/
 │                        # clamp 的上界一律 .max(下界) 兜底。
 ├── widgets/picker.rs    # StringPicker:watchlist 分组 / screener preset 共用的单选 Combobox 壳
 ├── widgets/datatable/   # TableDelegate 实现,按族分目录(calendar/{economic,earnings,ipo}、
-│                        # news/{stock,market}、screener/stock、watchlist)= 面板的
-│                        # DataEntity;Loadable(page_mut + 默认 load_rows 协作,
+│                        # news/{stock,market}、screener/{stock,market}、quote、trades、
+│                        # watchlist)= 面板的 DataEntity;layout.rs(ColumnSpec/AutoColumns/
+│                        # AutoWidthTable/distribute_widths:由 table_render 经 on_prepaint
+│                        # 测量容器宽度自动分配列宽);Loadable(page_mut + 默认 load_rows 协作,
 │                        # 存储统一在 DataPage<Row>:rows/代数/loading/last_error)
 │                        # + load_rows(经 data::DataRequest)统一"拉数据→loading→
 │                        # 写回/报错"(market 是例外:merge 语义,见其面板注释);
@@ -127,12 +129,17 @@ crates/client/src/
 │                        # general/server/market_screener/small_clock/logs
 ├── windows/custom.rs    # 自定义 dock 窗口(多开,center-only)
 ├── windows/small_clock.rs # 小时钟(单例,PopUp;网络时间走 AppState 的 tokio runtime)
-├── windows/etf_linkcalc.rs # ETF 联价器(多开):symbols/开盘价/倍数/两偏移公式 +
-│                        # 测试 + 窗口本体(实时 bid/ask 两行 + 四破点价,quotes 订阅
-│                        # 经 StreamHandle,**有值就算——开盘价正数即参与计算,
-│                        # 无日期门**;snapshot/日线 bar 自动回填开盘价且覆盖手动
-│                        # 值,对话框是兜底;设置按钮在标题栏 render_titlebar_right)
-│                        # + etf_linkcalc/params_dialog.rs(窗口私有的参数对话框,不放 widgets/dialog)
+├── windows/etf_linkcalc.rs # ETF 联价器(多开):symbols/开盘价/倍数/两偏移公式
+│                        # (break_price = index_level + index_offset + long_short_offset)+
+│                        # 测试 + 窗口本体(三行三列对齐:指数行、ETF 行、`×倍数|方向`+对应
+│                        # ETF Bid/Ask 的**两个破点价位**;配色与 QuotePanel 统一
+│                        # Bid=chart_bullish / Ask=chart_bearish;**纯 Quote 订阅**
+│                        # `quotes: true, trades: false`,不拉 snapshot、不消费 DailyBar;
+│                        # **开盘价完全手动设置**,正数即参与计算无日期门;换标的清空对应
+│                        # 侧旧报价;设置按钮在标题栏 render_titlebar_right)
+│                        # + etf_linkcalc/params_dialog.rs(窗口私有的参数对话框,不放
+│                        # widgets/dialog;绑定 Dialog::on_ok + PressEnter 直接提交后
+│                        # defer 关窗 + committed 防重入)
 └── utils.rs             # app_dir + tr! 宏;utils/ 子模块:
                          # server(ServerClient:唯一对外 TCP 连接 + RPC)/
                          # settings(LANGUAGES/update_settings/Server 配置)/
@@ -347,6 +354,27 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
   `empty_view(text, cx)` / `error_view(err, cx)`(错误态默认只进消息中心,
   last_error 仅记录)
 - **列头本地化(语言切换即时生效)两个条件缺一不可**:`column()` **实时 `t!` 生成** Column(Watchlist/IPO/StockNews/Economic 模式;把 `t!` 快照进 `columns` 字段则切换后仍是旧串)+ 面板注册 `observe_global_in::<AppState>`(数据不依赖 settings 的面板 observer 只 `cx.notify()`)。Screener 表头来自 CSV 数据本身,语言无关
+- **DataTable 响应式列宽**(2026-12 起,全表统一经 `widgets/datatable/layout.rs` +
+  `datatable::table_render`):`gpui-component` 的 `Column::width` 是静态像素值,
+  不会随 Panel 宽缩放。所有表 delegate 须持有 `AutoColumns` 并实现
+  `AutoWidthTable`(`needs_column_sync`/`sync_column_widths`,按
+  `ColumnSpec { min, weight }` 声明最小可读宽与弹性权重)。`table_render` 外包
+  `div().size_full().relative().on_prepaint(...)` 量容器宽度,扣除
+  `TableDelegate::render_last_empty_col` 内置的 `w_3`(`0.75 * rem_size`) 尾列
+  占位避免铺满时误出横向滚动条;仅当宽度变化 ≥1px 或列数变化时 `cx.defer`
+  调用 `sync_column_widths + table.refresh(cx) + cx.notify()`——因此用户手动拖拽
+  列宽或双击 `fit_col` 在面板尺寸不变期间完整保留,拖动面板尺寸时再重算。
+  - 动态列表格(`StockScreenerDelegate`):换数据/表头时在 `set_data` 调
+    `cols.resync(&col_specs)` 立刻按上次容器宽度分配;`perform_sort` 同时把排序
+    状态写回 `self.columns[i].sort`,防止缩放面板触发 `table.refresh(cx)` 时丢失
+    排序箭头。
+  - 并排双表(`QuotePanel`):左右 `flex_1()` 容器须带 `.min_w_0()` 才严格平分宽。
+- **市场筛选器多表居中 + 超宽滚动**(panels/screener/market.rs):每个交易所子表
+  保持固定宽 `160px`(`ExchangeTableDelegate` 的 2 列自动铺满卡片)。多表行**不可**
+  在 `overflow_x_scroll()` 上直接 `.justify_center()`(超宽时左侧会溢出到负坐标滚
+  不到);须采用外层 `h_flex().overflow_x_scroll()` + 内层
+  `h_flex().flex_shrink_0().min_w_full().justify_center()`:未超宽时内层等于视口
+  宽实现居中,超宽时内层按内容撑开向右自然滚动。
 - **动态列表格**(StockScreener 的 CSV 导出):headers → Column(`.sortable()`),
   行是**强类型 Cell**(`data::api::Cell { text, value }`——server 定型,text
   保原文显示,value 是解析数值(K/M/B/% 折算));列头三态点击排序走
@@ -435,8 +463,11 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
   - **server 版本**(About 页):Welcome 帧随认证下发 `version`,actor 经
     `version_tx` 广播,hub 的 `watch_version` 写入 `AppState.server_version`;
     断开/认证失败即清空(显示"未连接")
-  - 新闻通道独立于 SymbolWish:市场新闻面板 attach 时发
-    `Subscribe{symbols:[], NEWS}`(NewsPump 封装),server 按订阅路由 News
+  - 新闻通道与 SymbolWish 同走 Hub 引用计数(`Hub::set_news(EntityId, bool)`):
+    `NewsPump::new` 注册订阅并挂 `on_release` 退订,`on_removed` 显式
+    `unsubscribe`,0→1 发 `Subscribe{symbols:[], NEWS}`,1→0 发
+    `Unsubscribe{symbols:[], NEWS}`,重连在 `replay_subscriptions` 一并重放;
+    server 按客户端订阅数 0↔1 驱动上游 `NewsStream::subscribe_all/unsubscribe_all`
   - 分发不经 hub:消费面板各自经 `StreamHandle` 的过滤泵拿批量
     `StockMessage`(已是 anysdk 形状,由 ServerClient 从协议帧映射),
     实现自己的 `apply_batch`;RPC 走 `data::api` 查询
@@ -479,10 +510,16 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
   转圈也不可见
 - **输入框焦点**:initial_focus `Cell<bool>` guard,builder 首跑
   `input.read(cx).focus_handle(cx).focus(window, cx)`,重跑不抢
-- **Enter 确认**:Input 的 key context 绑了 enter/up/down,外壳 `on_key_down`
-  对 enter 不可靠——**订阅 `InputEvent::PressEnter`**(input 必发);关对话框
-  用 open 时捕获的 `window.window_handle()`(`AnyWindowHandle`,Copy):
-  `window_handle.update(cx, |_, window, cx| window.close_dialog(cx))`
+- **Enter 确认与 `Dialog::on_ok`**(2026-12 实测修过):Input 的 key context 绑了
+  enter/up/down,外壳 `on_key_down` 对 enter 不可靠——需同时处理两条路径并用
+  `Rc<Cell<bool>>` (`committed`) 守卫防重入:
+  1. 订阅 `InputEvent::PressEnter` 时,**直接在 `cx` 上提交数据**,再通过
+     `cx.defer(move |cx| { let _ = window_handle.update(cx, |_, w, cx| w.close_dialog(cx)); })`
+     关闭对话框。**禁止把提交逻辑放进同步 `window_handle.update`**——按键事件派发
+     期窗口正在 update,同步 `window_handle.update` 会撞陷阱 1 失败且被 `let _ =`
+     静默吞掉,导致"改完确认未保存";
+  2. 同时给 `dialog.on_ok(...)` 绑定同一份提交回调并返回 `true`——否则焦点不在输入
+     框内(如切完 Radio 按钮)按 Enter 会落入 `Dialog` 默认 `on_ok` 直接关窗不保存。
 - **Dialog 宽度显式 `dialog.width(px(N))`**:不设时内容比它宽会静默裁切
 - 翻译对话框(translate.rs):footer = from/to 语言下拉 + 刷新按钮;语言存
   `settings.translate`(rust-i18n locale 字符串,无枚举);切语言落盘但不
@@ -498,7 +535,8 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
 改 `NAME/ICON/TITLE_KEY`(TITLE_KEY 对应的 locale 两份都加);需要持久化 →
 `dump` 写 `PanelInfo::Panel(json!())`、`new` 读 info;需要数据表 → delegate
 放 `widgets/datatable/`(日历/新闻/筛选器族的进对应族子目录并在族根声明,
-独立面板平铺)、实现 `Loadable`、`type DataEntity = TableState<D>`、
+独立面板平铺)、实现 `Loadable` 与 `AutoWidthTable`(`AutoColumns` + `ColumnSpec`
+接入自适应列宽)、`type DataEntity = TableState<D>`、
 `refresh` 里调 `load_rows`(查询用 `data::api::*`,别碰 protocol);需要行情流 →
 实现 `StreamConsumer`(STAGE/stream_handle/apply_batch,字段放
 `StreamHandle<Self>`,offline/激活语义全在句柄里);需要隐藏退订 → 覆写
@@ -524,7 +562,8 @@ title / dock_name / default_bounds / window_options / init 的 match 分支
 `OpenX` 动作 + `widgets/menu/windows.rs` 加菜单项与 `on_action`。
 
 **测试入口**:自动化测试在 `cargo test -p client --lib`(settings 往返、i18n 一致
-性、data/format 格式化、筛选器排序语义)与 `cargo test -p server`(finviz 行
+性、data/format 格式化、datatable::layout 列宽分配、筛选器排序语义、ETF 联价器
+公式)与 `cargo test -p server`(finviz 行
 换算/周窗口/筛选单元格定型/hub 路由判定);对话框/搜索等交互目前
 手动验证,正式入口以后做在标题栏菜单。
 

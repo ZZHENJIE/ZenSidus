@@ -8,11 +8,18 @@ use gpui_kit::{
         ActiveTheme as _,
         table::{Column, TableDelegate, TableState},
     },
-    div, px,
+    div,
 };
 
 use crate::data::format::format_size;
 use crate::tr;
+use crate::widgets::datatable::{AutoColumns, AutoWidthTable, ColumnSpec};
+
+const COLUMN_SPECS: [ColumnSpec; 3] = [
+    ColumnSpec::flex(64., 1.2),
+    ColumnSpec::flex(60., 1.1),
+    ColumnSpec::flex(52., 0.8),
+];
 
 /// Which side of the spread the table renders — the price cell's color.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,6 +40,7 @@ pub struct QuoteRow {
 pub struct QuoteSideDelegate {
     side: QuoteSide,
     row: QuoteRow,
+    cols: AutoColumns,
 }
 
 impl QuoteSideDelegate {
@@ -40,6 +48,7 @@ impl QuoteSideDelegate {
         Self {
             side,
             row: QuoteRow::default(),
+            cols: AutoColumns::default(),
         }
     }
 
@@ -64,9 +73,19 @@ impl QuoteSideDelegate {
     }
 }
 
+impl AutoWidthTable for QuoteSideDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for QuoteSideDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        3
+        COLUMN_SPECS.len()
     }
 
     /// Always exactly one row: the live top of book (dashes before the
@@ -76,15 +95,16 @@ impl TableDelegate for QuoteSideDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("price", tr!("app.quote.price"))
-                .width(px(76.))
+                .width(width)
                 .text_right(),
             1 => Column::new("size", tr!("app.quote.size"))
-                .width(px(72.))
+                .width(width)
                 .text_right(),
             _ => Column::new("mpid", tr!("app.quote.mpid"))
-                .width(px(56.))
+                .width(width)
                 .text_right(),
         }
     }

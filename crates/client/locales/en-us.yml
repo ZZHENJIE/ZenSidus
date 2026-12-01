@@ -216,10 +216,10 @@ app:
     short: Short
     index_open: Index open
     etf_open: ETF open
-    opens_desc: Opening prices used by the calculation — daily bars auto-fill them; edit any time.
+    opens_desc: Opening prices used by the calculation — set manually.
     index_offset: Index offset
     long_short_offset: Long/short offset
-    offsets_desc: Both may be negative — the index offset shifts the computed level, the long/short offset lands on the spread side the direction picks.
+    offsets_desc: Both may be negative — both offsets are added to the computed index level.
 
   # ── 窗口文案:小时钟 ──────────────────────────────────────────────────
   small_clock:

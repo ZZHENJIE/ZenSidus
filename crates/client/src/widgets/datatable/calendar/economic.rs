@@ -13,8 +13,17 @@ use gpui_kit::{
 };
 
 use crate::data::format;
-use crate::widgets::datatable::{self, DataPage, Loadable};
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec, DataPage, Loadable};
 use crate::{tr, widgets::dialog::translate};
+
+const COLUMN_SPECS: [ColumnSpec; 6] = [
+    ColumnSpec::flex(76., 0.5),
+    ColumnSpec::flex(140., 3.5),
+    ColumnSpec::flex(64., 0.6),
+    ColumnSpec::flex(68., 0.8),
+    ColumnSpec::flex(68., 0.8),
+    ColumnSpec::flex(68., 0.8),
+];
 
 /// A calendar week's rows; the fetch window is the current Monday–Friday.
 /// The row is the export item with its US-Eastern wall clock already
@@ -27,6 +36,7 @@ pub struct EconomicDelegate {
     /// The week the user picked in the calendar (its Monday); `None` = the
     /// current week.
     pub(crate) selected_week: Option<NaiveDate>,
+    cols: AutoColumns,
 }
 
 impl EconomicDelegate {
@@ -37,21 +47,23 @@ impl EconomicDelegate {
                 ..Default::default()
             },
             selected_week: None,
+            cols: AutoColumns::default(),
         }
     }
 
     /// Columns are built per call so a language switch retranslates the
     /// headers on the next render.
-    fn column(col_ix: usize) -> Column {
+    fn column(&self, col_ix: usize) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("time", tr!("app.calendar.economic.time"))
-                .width(110.)
+                .width(width)
                 .resizable(false),
-            1 => Column::new("event", tr!("app.calendar.economic.event")).width(260.),
-            2 => Column::new("for", tr!("app.calendar.economic.for")).width(110.),
-            3 => Column::new("actual", tr!("app.calendar.economic.actual")).width(110.),
-            4 => Column::new("expected", tr!("app.calendar.economic.expected")).width(110.),
-            5 => Column::new("prior", tr!("app.calendar.economic.prior")).width(110.),
+            1 => Column::new("event", tr!("app.calendar.economic.event")).width(width),
+            2 => Column::new("for", tr!("app.calendar.economic.for")).width(width),
+            3 => Column::new("actual", tr!("app.calendar.economic.actual")).width(width),
+            4 => Column::new("expected", tr!("app.calendar.economic.expected")).width(width),
+            5 => Column::new("prior", tr!("app.calendar.economic.prior")).width(width),
             _ => Column::new("", ""),
         }
     }
@@ -65,9 +77,19 @@ impl Loadable for EconomicDelegate {
     }
 }
 
+impl AutoWidthTable for EconomicDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for EconomicDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        6
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -75,7 +97,7 @@ impl TableDelegate for EconomicDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        Self::column(col_ix)
+        self.column(col_ix)
     }
 
     fn loading(&self, _cx: &App) -> bool {

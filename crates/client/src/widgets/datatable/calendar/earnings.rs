@@ -13,7 +13,21 @@ use gpui_kit::{
 
 use crate::data::format;
 use crate::tr;
-use crate::widgets::datatable::{self, DataPage, Loadable};
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec, DataPage, Loadable};
+
+const COLUMN_SPECS: [ColumnSpec; 11] = [
+    ColumnSpec::flex(68., 0.4),
+    ColumnSpec::flex(68., 0.5),
+    ColumnSpec::flex(140., 2.5),
+    ColumnSpec::flex(80., 0.7),
+    ColumnSpec::flex(76., 0.7),
+    ColumnSpec::flex(76., 0.7),
+    ColumnSpec::flex(80., 0.7),
+    ColumnSpec::flex(88., 0.8),
+    ColumnSpec::flex(88., 0.8),
+    ColumnSpec::flex(88., 0.8),
+    ColumnSpec::flex(92., 0.9),
+];
 
 /// A trading day's rows; the fetch window is the picked day itself. The row
 /// is the export item with its (optional) time part already resolved to unix
@@ -26,6 +40,7 @@ pub struct EarningsDelegate {
     /// The day the user picked in the calendar; `None` = the latest trading
     /// day.
     pub(crate) selected_date: Option<NaiveDate>,
+    cols: AutoColumns,
 }
 
 impl EarningsDelegate {
@@ -36,38 +51,44 @@ impl EarningsDelegate {
                 ..Default::default()
             },
             selected_date: None,
+            cols: AutoColumns::default(),
         }
     }
 
     /// Columns are built per call so a language switch retranslates the
     /// headers on the next render.
-    fn column(col_ix: usize) -> Column {
+    fn column(&self, col_ix: usize) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("date", tr!("app.calendar.earnings.date"))
-                .width(70.)
+                .width(width)
                 .resizable(false),
-            1 => Column::new("symbol", tr!("app.calendar.earnings.symbol")).width(90.),
-            2 => Column::new("company", tr!("app.calendar.earnings.company")).width(240.),
-            3 => Column::new("market_cap", tr!("app.calendar.earnings.market_cap")).width(100.),
-            4 => Column::new("eps_estimate", tr!("app.calendar.earnings.eps_estimate")).width(110.),
-            5 => Column::new("eps_actual", tr!("app.calendar.earnings.eps_actual")).width(100.),
-            6 => Column::new("eps_surprise", tr!("app.calendar.earnings.eps_surprise")).width(110.),
+            1 => Column::new("symbol", tr!("app.calendar.earnings.symbol")).width(width),
+            2 => Column::new("company", tr!("app.calendar.earnings.company")).width(width),
+            3 => Column::new("market_cap", tr!("app.calendar.earnings.market_cap")).width(width),
+            4 => {
+                Column::new("eps_estimate", tr!("app.calendar.earnings.eps_estimate")).width(width)
+            }
+            5 => Column::new("eps_actual", tr!("app.calendar.earnings.eps_actual")).width(width),
+            6 => {
+                Column::new("eps_surprise", tr!("app.calendar.earnings.eps_surprise")).width(width)
+            }
             7 => Column::new(
                 "revenue_estimate",
                 tr!("app.calendar.earnings.revenue_estimate"),
             )
-            .width(130.),
+            .width(width),
             8 => Column::new(
                 "revenue_actual",
                 tr!("app.calendar.earnings.revenue_actual"),
             )
-            .width(130.),
+            .width(width),
             9 => Column::new(
                 "revenue_surprise",
                 tr!("app.calendar.earnings.revenue_surprise"),
             )
-            .width(130.),
-            10 => Column::new("reaction", tr!("app.calendar.earnings.reaction")).width(150.),
+            .width(width),
+            10 => Column::new("reaction", tr!("app.calendar.earnings.reaction")).width(width),
             _ => Column::new("", ""),
         }
     }
@@ -81,9 +102,19 @@ impl Loadable for EarningsDelegate {
     }
 }
 
+impl AutoWidthTable for EarningsDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for EarningsDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        11
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -91,7 +122,7 @@ impl TableDelegate for EarningsDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        Self::column(col_ix)
+        self.column(col_ix)
     }
 
     fn loading(&self, _cx: &App) -> bool {

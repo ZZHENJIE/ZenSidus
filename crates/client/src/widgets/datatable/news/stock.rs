@@ -14,13 +14,20 @@ use gpui_kit::{
 };
 
 use crate::tr;
-use crate::widgets::datatable::{self, DataPage, Loadable};
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec, DataPage, Loadable};
+
+const COLUMN_SPECS: [ColumnSpec; 3] = [
+    ColumnSpec::flex(140., 1.0),
+    ColumnSpec::fixed(88.),
+    ColumnSpec::fixed(92.),
+];
 
 #[derive(Clone)]
 pub struct StockNewsDelegate {
     /// The symbol this panel follows; `None` = nothing selected yet.
     pub(crate) symbol: Option<String>,
     page: DataPage<NewsItem>,
+    cols: AutoColumns,
 }
 
 impl StockNewsDelegate {
@@ -31,21 +38,23 @@ impl StockNewsDelegate {
                 rows: data,
                 ..Default::default()
             },
+            cols: AutoColumns::default(),
         }
     }
 
     /// Columns are built per call so a language switch retranslates the
     /// headers on the next render.
-    fn column(col_ix: usize) -> Column {
+    fn column(&self, col_ix: usize) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("headline", tr!("app.stock_news.headline"))
-                .width(480.)
+                .width(width)
                 .min_width(140.),
             1 => Column::new("source", tr!("app.stock_news.source"))
-                .width(88.)
+                .width(width)
                 .min_width(60.),
             2 => Column::new("updated_at", tr!("app.stock_news.updated_at"))
-                .width(88.)
+                .width(width)
                 .min_width(80.)
                 .resizable(false),
             _ => Column::new("", ""),
@@ -69,9 +78,19 @@ impl Loadable for StockNewsDelegate {
     }
 }
 
+impl AutoWidthTable for StockNewsDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for StockNewsDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        3
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -79,7 +98,7 @@ impl TableDelegate for StockNewsDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        Self::column(col_ix)
+        self.column(col_ix)
     }
 
     fn loading(&self, _cx: &App) -> bool {

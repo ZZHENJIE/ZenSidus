@@ -192,8 +192,8 @@ impl Render for QuotePanel {
             .items_stretch()
             .gap_1()
             .p_1()
-            .child(div().flex_1().child(table_render(&self.bid_table)))
-            .child(div().flex_1().child(table_render(&self.ask_table)))
+            .child(div().flex_1().min_w_0().child(table_render(&self.bid_table)))
+            .child(div().flex_1().min_w_0().child(table_render(&self.ask_table)))
             .into_any_element()
     }
 }

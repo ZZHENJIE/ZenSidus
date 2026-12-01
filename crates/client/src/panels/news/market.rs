@@ -76,6 +76,10 @@ impl gpui_kit::base::dock::Panel for MarketNewsPanel {
             self.news.attach(cx);
         }
     }
+
+    fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.news.unsubscribe(cx);
+    }
 }
 
 impl EventEmitter<PanelEvent> for MarketNewsPanel {}

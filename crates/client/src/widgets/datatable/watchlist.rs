@@ -10,12 +10,20 @@ use gpui_kit::{
         ActiveTheme as _,
         table::{Column, TableDelegate, TableState},
     },
-    div, px,
+    div,
 };
 
 use crate::tr;
 use crate::utils::{settings, state::AppState};
-use crate::widgets::datatable;
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec};
+
+const COLUMN_SPECS: [ColumnSpec; 5] = [
+    ColumnSpec::flex(64., 1.0),
+    ColumnSpec::flex(68., 1.0),
+    ColumnSpec::flex(68., 1.0),
+    ColumnSpec::flex(72., 1.0),
+    ColumnSpec::flex(76., 1.0),
+];
 
 /// Live quote state for one symbol. Held in a map that survives group
 /// switches, so re-entering a group restores prices already seen.
@@ -44,6 +52,7 @@ pub struct WatchlistDelegate {
     /// Symbols of the selected group, in settings order.
     pub(crate) symbols: Vec<String>,
     pub(crate) quotes: BTreeMap<String, Quote>,
+    cols: AutoColumns,
 }
 
 impl WatchlistDelegate {
@@ -122,9 +131,19 @@ fn change_color(change: f64, cx: &App) -> Hsla {
     }
 }
 
+impl AutoWidthTable for WatchlistDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for WatchlistDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        5
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -132,19 +151,20 @@ impl TableDelegate for WatchlistDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
-            0 => Column::new("symbol", tr!("app.watchlist.code")).width(px(72.)),
+            0 => Column::new("symbol", tr!("app.watchlist.code")).width(width),
             1 => Column::new("last", tr!("app.watchlist.price"))
-                .width(px(76.))
+                .width(width)
                 .text_right(),
             2 => Column::new("change", tr!("app.watchlist.change"))
-                .width(px(76.))
+                .width(width)
                 .text_right(),
             3 => Column::new("change_pct", tr!("app.watchlist.change_pct"))
-                .width(px(80.))
+                .width(width)
                 .text_right(),
             _ => Column::new("time", tr!("app.watchlist.time"))
-                .width(px(84.))
+                .width(width)
                 .text_right(),
         }
     }

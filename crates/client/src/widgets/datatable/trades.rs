@@ -9,11 +9,17 @@ use chrono::Local;
 use gpui_kit::{
     App, IntoElement, Pixels, SharedString, Window,
     component::table::{Column, TableDelegate, TableState},
-    px,
 };
 
 use crate::tr;
-use crate::widgets::datatable;
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec};
+
+const COLUMN_SPECS: [ColumnSpec; 4] = [
+    ColumnSpec::flex(68., 1.0),
+    ColumnSpec::flex(64., 1.0),
+    ColumnSpec::flex(64., 0.8),
+    ColumnSpec::flex(88., 1.2),
+];
 
 /// Upper bound on recorded trades: a liquid symbol can print many times per
 /// second; past this the oldest rows fall off the bottom.
@@ -35,6 +41,7 @@ pub struct TradesDelegate {
     trades: Vec<TradeRow>,
     /// Whether the Alpaca stream is currently connected (empty-state hint).
     pub(crate) connected: bool,
+    cols: AutoColumns,
 }
 
 impl TradesDelegate {
@@ -43,6 +50,7 @@ impl TradesDelegate {
             symbol: symbol.map(|s| s.to_ascii_uppercase()),
             trades: Vec::new(),
             connected,
+            cols: AutoColumns::default(),
         }
     }
 
@@ -88,9 +96,19 @@ impl TradesDelegate {
     }
 }
 
+impl AutoWidthTable for TradesDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for TradesDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        4
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -98,17 +116,18 @@ impl TableDelegate for TradesDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("price", tr!("app.trades.price"))
-                .width(px(76.))
+                .width(width)
                 .text_right(),
             1 => Column::new("size", tr!("app.trades.size"))
-                .width(px(72.))
+                .width(width)
                 .text_right(),
             2 => Column::new("exchange", tr!("app.trades.exchange"))
-                .width(px(76.))
+                .width(width)
                 .text_right(),
-            _ => Column::new("time", tr!("app.trades.time")).width(px(96.)),
+            _ => Column::new("time", tr!("app.trades.time")).width(width),
         }
     }
 

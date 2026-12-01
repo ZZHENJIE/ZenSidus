@@ -1,9 +1,8 @@
 //! ETF link calculator. An ETF and its index are linked by the day's
 //! opening prices (the anchor pair the move is measured from), the ETF's
 //! leverage multiple, its direction and two offsets. The window shows both
-//! symbols' live top-of-book quotes from the shared Alpaca stream, and for
-//! each live ETF quote level the index price at which that level would
-//! trade on the bid and on the ask side (the *break* prices). The link
+//! symbols' live top-of-book quotes from the shared Alpaca stream, and the
+//! implied index *break* prices for the live ETF bid and ask quotes. The link
 //! parameters are edited in a dialog ([`params_dialog`]) opened from the
 //! title bar; they are persisted per window instance.
 
@@ -12,7 +11,6 @@ mod params_dialog;
 use std::collections::BTreeSet;
 
 use anysdk::alpaca_stream::StockMessage;
-use anysdk::alpaca_stream::stocks::BarMessage;
 use gpui_kit::{
     App, Context, Div, Hsla, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window,
@@ -34,8 +32,7 @@ use crate::{
 /// The ETF ↔ index link, edited in the parameters dialog: the two symbols,
 /// the day's opening prices (the anchor pair), the ETF's leverage multiple,
 /// its direction and two offsets. Both offsets are fixed corrections (any
-/// sign) added to the implied index level — they shift both break sides
-/// together, mirroring the single-price + single-offset original.
+/// sign) added to the implied index level.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkParams {
@@ -58,8 +55,8 @@ pub struct LinkParams {
     /// `offset`).
     #[serde(alias = "offset")]
     pub index_offset: f64,
-    /// Extra correction on top of the implied index level; like
-    /// `index_offset`, it shifts both break sides together.
+    /// Extra correction on top of the implied index level, added alongside
+    /// `index_offset`.
     pub long_short_offset: f64,
 }
 
@@ -106,21 +103,9 @@ impl LinkParams {
         positive(self.index_open * (1.0 + change / self.factor()))
     }
 
-    /// Index price at which an ETF quote at `etf_price` would trade on the
-    /// *bid* side: implied level + index offset + long/short offset — both
-    /// offsets shift both sides together, matching the pre-bid/ask single
-    /// price version.
-    pub fn break_bid(&self, etf_price: f64) -> Option<f64> {
-        self.break_price(etf_price)
-    }
-
-    /// Same for the *ask* side (identical arithmetic; the two offsets move
-    /// both sides in lockstep).
-    pub fn break_ask(&self, etf_price: f64) -> Option<f64> {
-        self.break_price(etf_price)
-    }
-
-    fn break_price(&self, etf_price: f64) -> Option<f64> {
+    /// Index break price implied by an ETF quote at `etf_price`:
+    /// implied level + index offset + long/short offset.
+    pub fn break_price(&self, etf_price: f64) -> Option<f64> {
         positive(self.index_level(etf_price)? + self.index_offset + self.long_short_offset)
     }
 }
@@ -131,10 +116,7 @@ fn positive(value: f64) -> Option<f64> {
 }
 
 /// Per-instance persisted state (the old `etf_price` input is gone; unknown
-/// fields in existing caches are ignored). The open dates bookkeep the
-/// auto-filled opening prices: a daily bar only refreshes its side when it
-/// is from a day the side has not been anchored for yet, so a manual edit
-/// survives the day but yesterday's open never leaks into today.
+/// fields in existing caches are ignored).
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Cache {
@@ -162,13 +144,10 @@ impl StreamConsumer for ETFLinkCalcWindow {
     }
 
     /// Connection status mirrors into the quotes: with the stream down the
-    /// last values are stale and the chips must not show them; a fresh
-    /// connect re-anchors the opens (the startup snapshot fetch was skipped
-    /// silently while offline).
+    /// last values are stale and the chips must not show them.
     fn on_status(&mut self, status: &ServerStatus, cx: &mut Context<Self>) {
-        match status {
-            ServerStatus::Connected => self.fetch_opens(cx),
-            _ => self.drop_quotes(cx),
+        if !matches!(status, ServerStatus::Connected) {
+            self.drop_quotes(cx);
         }
     }
 
@@ -202,11 +181,6 @@ impl AppWindow for ETFLinkCalcWindow {
         this.sync_subscription(cx);
         // The stream may already be up: the window can open after connect.
         this.stream.attach_pump(cx);
-        // The daily bars anchoring the opens may sit anywhere between the
-        // last session and mid-formation: pull a snapshot once up front so
-        // the breaks work from the first frame instead of waiting for the
-        // stream's bar (which only arrives once the day's bar exists).
-        this.fetch_opens(cx);
         this
     }
 
@@ -285,13 +259,26 @@ impl ETFLinkCalcWindow {
     /// through [`AppWindow::close`], so cache-until-close would lose them —
     /// the same reason dock layouts persist on every layout change.
     fn apply_params(&mut self, params: LinkParams, cx: &mut Context<Self>) {
+        if !self
+            .params
+            .index_symbol
+            .eq_ignore_ascii_case(&params.index_symbol)
+        {
+            self.index_bid = None;
+            self.index_ask = None;
+        }
+        if !self
+            .params
+            .etf_symbol
+            .eq_ignore_ascii_case(&params.etf_symbol)
+        {
+            self.etf_bid = None;
+            self.etf_ask = None;
+        }
         self.params = params;
         let cache = self.cache_value();
         super::update_window_state(cx, self.window_type(), |state| state.cache = cache);
         self.sync_subscription(cx);
-        // A symbol switch invalidates which bars the opens came from: pull
-        // the fresh pair up front, the stream's bars follow in time.
-        self.fetch_opens(cx);
         cx.notify();
     }
 
@@ -323,107 +310,24 @@ impl ETFLinkCalcWindow {
     }
 
     fn apply_message(&mut self, message: StockMessage, cx: &mut Context<Self>) {
-        match message {
-            StockMessage::Quote(quote) => {
-                let (bid, ask) = (positive(quote.bid_price), positive(quote.ask_price));
-                let applied = if quote.symbol.eq_ignore_ascii_case(&self.params.index_symbol) {
-                    self.index_bid = bid;
-                    self.index_ask = ask;
-                    true
-                } else if quote.symbol.eq_ignore_ascii_case(&self.params.etf_symbol) {
-                    self.etf_bid = bid;
-                    self.etf_ask = ask;
-                    true
-                } else {
-                    false
-                };
-                if applied {
-                    cx.notify();
-                }
-            }
-            StockMessage::DailyBar(bar) => self.apply_daily_bar(&bar, cx),
-            _ => {}
-        }
-    }
-
-    /// Anchor the day's opening price from a daily bar. The stream delivers
-    /// the two symbols' daily bars alongside their quotes (the hub always
-    /// subscribes them), so the break prices work without the opens being
-    /// typed by hand. Any positive open re-fills its side — the newest bar
-    /// wins over a manual entry (the dialog is the fallback, not the
-    /// authority). The updated parameters persist right away, same as
-    /// [`Self::apply_params`].
-    fn apply_daily_bar(&mut self, bar: &BarMessage, cx: &mut Context<Self>) {
-        if self.apply_open(&bar.symbol, bar.open) {
-            let cache = self.cache_value();
-            super::update_window_state(cx, self.window_type(), |state| state.cache = cache);
-            cx.notify();
-        }
-    }
-
-    /// Open auto-fill shared by the stream's daily bars and the snapshot
-    /// fetch: a positive open on a known symbol re-fills its side, whatever
-    /// day the bar is from (周末/盘前也能用上一交易日的开盘计算——有值就
-    /// 算)。Returns whether anything changed.
-    fn apply_open(&mut self, symbol: &str, open: f64) -> bool {
-        let Some(open) = positive(open) else {
-            return false;
+        let StockMessage::Quote(quote) = message else {
+            return;
         };
-        if symbol.eq_ignore_ascii_case(&self.params.index_symbol) {
-            if self.params.index_open == open {
-                return false;
-            }
-            self.params.index_open = open;
+        let (bid, ask) = (positive(quote.bid_price), positive(quote.ask_price));
+        let applied = if quote.symbol.eq_ignore_ascii_case(&self.params.index_symbol) {
+            self.index_bid = bid;
+            self.index_ask = ask;
             true
-        } else if symbol.eq_ignore_ascii_case(&self.params.etf_symbol) {
-            if self.params.etf_open == open {
-                return false;
-            }
-            self.params.etf_open = open;
+        } else if quote.symbol.eq_ignore_ascii_case(&self.params.etf_symbol) {
+            self.etf_bid = bid;
+            self.etf_ask = ask;
             true
         } else {
             false
-        }
-    }
-
-    /// Pull both symbols' snapshots once (window opened or symbols changed)
-    /// and fill the opens from the latest daily bars each snapshot carries.
-    /// A failure stays silent: the stream's bars still fill later.
-    fn fetch_opens(&mut self, cx: &mut Context<Self>) {
-        let symbols: Vec<String> = [&self.params.index_symbol, &self.params.etf_symbol]
-            .into_iter()
-            .filter(|symbol| !symbol.is_empty())
-            .map(|symbol| symbol.to_ascii_uppercase())
-            .collect();
-        if symbols.is_empty() {
-            return;
-        }
-        let Ok(server) = crate::utils::state::AppState::server(cx) else {
-            return;
         };
-        cx.spawn(async move |this, cx| {
-            let Ok(snapshots) =
-                crate::data::api::snapshot::for_symbols(&server, symbols.clone()).await
-            else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                let mut changed = false;
-                for snapshot in &snapshots {
-                    if let Some(bar) = &snapshot.daily_bar
-                        && this.apply_open(&snapshot.symbol, bar.open)
-                    {
-                        changed = true;
-                    }
-                }
-                if changed {
-                    let cache = this.cache_value();
-                    super::update_window_state(cx, this.window_type(), |state| state.cache = cache);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        if applied {
+            cx.notify();
+        }
     }
 
     /// Clear the quotes: with the stream down the last values are stale,
@@ -437,14 +341,11 @@ impl ETFLinkCalcWindow {
         cx.notify();
     }
 
-    /// The two break prices an ETF quote level implies: (bid side, ask
-    /// side). 有值就算——开盘价正数即参与计算( weekends / 盘前用上一
-    /// 交易日的开盘也可),非正数/无报价自然落回破折号。
-    fn break_pair(&self, etf_price: Option<f64>) -> (Option<f64>, Option<f64>) {
-        match etf_price {
-            Some(price) => (self.params.break_bid(price), self.params.break_ask(price)),
-            None => (None, None),
-        }
+    /// The break price an ETF quote level implies. 有值就算——开盘价正数即
+    /// 参与计算(weekends / 盘前用上一交易日的开盘也可),非正数/无报价自然
+    /// 落回破折号。
+    fn break_price(&self, etf_price: Option<f64>) -> Option<f64> {
+        etf_price.and_then(|price| self.params.break_price(price))
     }
 
     /// One symbol row: the symbol pill followed by its live bid and ask.
@@ -467,23 +368,21 @@ impl ETFLinkCalcWindow {
                 theme.secondary,
                 theme.secondary_foreground,
             ))
-            // Bid/ask take the user's quote colors (red/green by default).
+            // Bid/ask follow the order-book side colors (matching QuotePanel).
             .child(price_pill(bid, theme.chart_bullish, cx))
             .child(price_pill(ask, theme.chart_bearish, cx))
     }
 
-    /// The break-price row: the leverage chip and the direction chip on the
-    /// left — together exactly as wide as the symbol chips above — then for
-    /// each live ETF quote level its bid-side and ask-side index price, so
-    /// the two pairs align under the ETF row's bid and ask chips. Each pair
-    /// sits under the quote level it was derived from (bid pair under the
-    /// bid chip, ask pair under the ask chip): on a short ETF the higher
-    /// quote maps to the lower index, so the ladder reads descending —
+    /// The break-price row: the leverage chip and the direction chip share the
+    /// first column (aligned with the symbol pills above), followed by the
+    /// implied index break prices for the ETF's live bid and ask quotes,
+    /// aligned directly under the bid and ask columns. On a short ETF the
+    /// higher quote maps to the lower index, so the pair reads descending —
     /// column alignment wins over ladder aesthetics.
     fn render_breaks(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (bid_level_bid, bid_level_ask) = self.break_pair(self.etf_bid);
-        let (ask_level_bid, ask_level_ask) = self.break_pair(self.etf_ask);
+        let bid_break = self.break_price(self.etf_bid);
+        let ask_break = self.break_price(self.etf_ask);
         let direction = if self.params.is_short {
             tr!("app.etf_linkcalc.short")
         } else {
@@ -493,16 +392,21 @@ impl ETFLinkCalcWindow {
         h_flex()
             .items_center()
             .gap_2()
-            .child(pill(
-                format!("×{}", self.params.multiple),
-                theme.secondary,
-                theme.secondary_foreground,
-            ))
-            .child(pill(direction, theme.secondary, theme.secondary_foreground))
-            .child(price_pill(bid_level_bid, theme.chart_bullish, cx))
-            .child(price_pill(bid_level_ask, theme.chart_bearish, cx))
-            .child(price_pill(ask_level_bid, theme.chart_bullish, cx))
-            .child(price_pill(ask_level_ask, theme.chart_bearish, cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(pill(
+                        format!("×{}", self.params.multiple),
+                        theme.secondary,
+                        theme.secondary_foreground,
+                    ))
+                    .child(pill(direction, theme.secondary, theme.secondary_foreground)),
+            )
+            .child(price_pill(bid_break, theme.chart_bullish, cx))
+            .child(price_pill(ask_break, theme.chart_bearish, cx))
     }
 }
 
@@ -615,27 +519,25 @@ mod tests {
     }
 
     #[test]
-    fn offsets_shift_both_sides_in_lockstep() {
-        // 做多:两侧同式 —— level + index offset + long/short offset。
+    fn offsets_shift_break_price_for_long() {
+        // 做多:level + index offset + long/short offset。
         let p = LinkParams {
             index_offset: 5.0,
             long_short_offset: 10.0,
             ..params(3, false)
         };
-        assert!(close(p.break_bid(12.36).unwrap(), 4560.0));
-        assert!(close(p.break_ask(12.36).unwrap(), 4560.0));
+        assert!(close(p.break_price(12.36).unwrap(), 4560.0));
     }
 
     #[test]
-    fn short_offsets_shift_both_sides_in_lockstep() {
-        // 做空:两侧同式 —— level + index offset + long/short offset。
+    fn offsets_shift_break_price_for_short() {
+        // 做空:level + index offset + long/short offset。
         let p = LinkParams {
             index_offset: 5.0,
             long_short_offset: 10.0,
             ..params(2, true)
         };
-        assert!(close(p.break_bid(12.24).unwrap(), 4470.0));
-        assert!(close(p.break_ask(12.24).unwrap(), 4470.0));
+        assert!(close(p.break_price(12.24).unwrap(), 4470.0));
     }
 
     #[test]
@@ -644,17 +546,14 @@ mod tests {
             index_offset: -5000.0,
             ..params(3, false)
         };
-        assert!(p.break_bid(12.36).is_none());
-        assert!(p.break_ask(12.36).is_none());
-        // Negative offsets may push the whole level under zero: both sides
-        // derive nothing then.
+        assert!(p.break_price(12.36).is_none());
+        // Negative offsets may push the whole level under zero.
         let p = LinkParams {
             index_offset: 5.0 - 4545.0, // level lands at 5
             long_short_offset: -10.0,
             ..params(3, false)
         };
-        assert!(p.break_bid(12.36).is_none());
-        assert!(p.break_ask(12.36).is_none());
+        assert!(p.break_price(12.36).is_none());
     }
 
     #[test]
@@ -662,10 +561,9 @@ mod tests {
         let mut p = params(1, false);
         p.etf_open = 0.0;
         assert!(!p.is_valid());
-        assert!(p.break_bid(12.0).is_none());
-        assert!(p.break_ask(12.0).is_none());
+        assert!(p.break_price(12.0).is_none());
         // Zero is "no quote yet", not a price.
-        assert!(p.break_bid(0.0).is_none());
+        assert!(p.break_price(0.0).is_none());
     }
 
     #[test]

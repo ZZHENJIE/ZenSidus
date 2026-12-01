@@ -6,11 +6,22 @@ use gpui_kit::{
 };
 
 use crate::tr;
-use crate::widgets::datatable::{self, DataPage, Loadable};
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec, DataPage, Loadable};
+
+const COLUMN_SPECS: [ColumnSpec; 7] = [
+    ColumnSpec::flex(120., 2.5),
+    ColumnSpec::flex(64., 0.5),
+    ColumnSpec::flex(120., 2.0),
+    ColumnSpec::flex(88., 0.7),
+    ColumnSpec::flex(72., 0.6),
+    ColumnSpec::flex(72., 0.6),
+    ColumnSpec::flex(100., 0.8),
+];
 
 #[derive(Clone)]
 pub struct IPODelegate {
     page: DataPage<crate::data::api::IpoItem>,
+    cols: AutoColumns,
 }
 
 impl IPODelegate {
@@ -20,29 +31,31 @@ impl IPODelegate {
                 rows: data,
                 ..Default::default()
             },
+            cols: AutoColumns::default(),
         }
     }
 
     /// Columns are built per call so a language switch retranslates the
     /// headers on the next render.
-    fn column(col_ix: usize) -> Column {
+    fn column(&self, col_ix: usize) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
-            0 => Column::new("company", tr!("app.calendar.ipo.company")).width(90.),
+            0 => Column::new("company", tr!("app.calendar.ipo.company")).width(width),
             1 => Column::new("symbol", tr!("app.calendar.ipo.symbol"))
-                .width(90.)
+                .width(width)
                 .resizable(false),
-            2 => Column::new("managers", tr!("app.calendar.ipo.managers")).width(160.),
+            2 => Column::new("managers", tr!("app.calendar.ipo.managers")).width(width),
             3 => Column::new("shares_millions", tr!("app.calendar.ipo.shares_millions"))
-                .width(140.)
+                .width(width)
                 .resizable(false),
             4 => Column::new("price_low", tr!("app.calendar.ipo.price_low"))
-                .width(80.)
+                .width(width)
                 .resizable(false),
             5 => Column::new("price_high", tr!("app.calendar.ipo.price_high"))
-                .width(80.)
+                .width(width)
                 .resizable(false),
             6 => Column::new("expected_date", tr!("app.calendar.ipo.expected_date"))
-                .width(180.)
+                .width(width)
                 .resizable(false),
             _ => Column::new("", ""),
         }
@@ -57,9 +70,19 @@ impl Loadable for IPODelegate {
     }
 }
 
+impl AutoWidthTable for IPODelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for IPODelegate {
     fn columns_count(&self, _: &App) -> usize {
-        7
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -67,7 +90,7 @@ impl TableDelegate for IPODelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        Self::column(col_ix)
+        self.column(col_ix)
     }
 
     fn loading(&self, _cx: &App) -> bool {

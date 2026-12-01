@@ -678,15 +678,18 @@ impl Render for MarketScreenerPanel {
                 .child(datatable::empty_view(hint, cx))
                 .into_any_element()
         } else {
-            // Every table is a fixed-width column; the row scrolls
-            // horizontally when the exchanges exceed the panel's width.
+            // Every table is a fixed-width column centered horizontally when
+            // they fit the panel; `min_w_full` + `flex_shrink_0` inside an
+            // `overflow_x_scroll` row lets the group grow rightward and scroll
+            // cleanly when the exchanges exceed the panel's width.
             let mut row = h_flex()
-                .id("market-tables")
-                .size_full()
-                .overflow_x_scroll()
+                .flex_shrink_0()
+                .min_w_full()
+                .h_full()
+                .justify_center()
+                .items_start()
                 .gap_2()
-                .p_2()
-                .items_start();
+                .p_2();
             for (index, table) in self.tables.iter().enumerate() {
                 let code = self.exchanges.get(index).cloned().unwrap_or_default();
                 row = row.child(
@@ -703,13 +706,19 @@ impl Render for MarketScreenerPanel {
                         )
                         .child(
                             div()
+                                .w_full()
                                 .flex_1()
                                 .min_h_0()
                                 .child(datatable::table_render(table)),
                         ),
                 );
             }
-            row.into_any_element()
+            h_flex()
+                .id("market-tables")
+                .size_full()
+                .overflow_x_scroll()
+                .child(row)
+                .into_any_element()
         };
         div().size_full().child(content)
     }

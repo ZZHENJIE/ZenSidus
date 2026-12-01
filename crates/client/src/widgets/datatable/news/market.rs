@@ -18,11 +18,19 @@ use gpui_kit::{
 };
 
 use crate::tr;
-use crate::widgets::datatable::{DataPage, Loadable};
+use crate::widgets::datatable::{AutoColumns, AutoWidthTable, ColumnSpec, DataPage, Loadable};
+
+const COLUMN_SPECS: [ColumnSpec; 4] = [
+    ColumnSpec::flex(140., 4.0),
+    ColumnSpec::flex(80., 1.0),
+    ColumnSpec::fixed(88.),
+    ColumnSpec::fixed(92.),
+];
 
 #[derive(Clone)]
 pub struct MarketNewsDelegate {
     page: DataPage<NewsItem>,
+    cols: AutoColumns,
 }
 
 impl MarketNewsDelegate {
@@ -32,24 +40,26 @@ impl MarketNewsDelegate {
                 rows: data,
                 ..Default::default()
             },
+            cols: AutoColumns::default(),
         }
     }
 
     /// Columns are built per call so a language switch retranslates the
     /// headers on the next render.
-    fn column(col_ix: usize) -> Column {
+    fn column(&self, col_ix: usize) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
             0 => Column::new("headline", tr!("app.market_news.headline"))
-                .width(560.)
+                .width(width)
                 .min_width(140.),
             1 => Column::new("symbols", tr!("app.market_news.symbols"))
-                .width(110.)
+                .width(width)
                 .min_width(60.),
             2 => Column::new("source", tr!("app.market_news.source"))
-                .width(88.)
+                .width(width)
                 .min_width(60.),
             3 => Column::new("updated_at", tr!("app.market_news.updated_at"))
-                .width(88.)
+                .width(width)
                 .min_width(80.)
                 .resizable(false),
             _ => Column::new("", ""),
@@ -84,9 +94,19 @@ impl Loadable for MarketNewsDelegate {
     }
 }
 
+impl AutoWidthTable for MarketNewsDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for MarketNewsDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        4
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -94,7 +114,7 @@ impl TableDelegate for MarketNewsDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        Self::column(col_ix)
+        self.column(col_ix)
     }
 
     fn loading(&self, _cx: &App) -> bool {

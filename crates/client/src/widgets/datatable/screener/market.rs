@@ -15,12 +15,13 @@ use anysdk::alpaca_stream::stocks::QuoteMessage;
 use gpui_kit::{
     App, IntoElement, Pixels, SharedString, Window,
     component::table::{Column, TableDelegate, TableState},
-    px,
 };
 
 use crate::data::format::format_size;
 use crate::tr;
-use crate::widgets::datatable;
+use crate::widgets::datatable::{self, AutoColumns, AutoWidthTable, ColumnSpec};
+
+const COLUMN_SPECS: [ColumnSpec; 2] = [ColumnSpec::flex(64., 1.0), ColumnSpec::flex(68., 1.1)];
 
 /// Upper bound on recorded hits per table: a busy symbol can qualify many
 /// times per second; past this the oldest hits fall off the bottom.
@@ -48,6 +49,7 @@ pub struct ExchangeTableDelegate {
     pub(crate) has_pool: bool,
     /// Whether the Alpaca stream is currently connected (empty-state hint).
     pub(crate) connected: bool,
+    cols: AutoColumns,
 }
 
 impl ExchangeTableDelegate {
@@ -60,6 +62,7 @@ impl ExchangeTableDelegate {
             is_loading: false,
             has_pool: false,
             connected,
+            cols: AutoColumns::default(),
         }
     }
 
@@ -113,9 +116,19 @@ impl ExchangeTableDelegate {
     }
 }
 
+impl AutoWidthTable for ExchangeTableDelegate {
+    fn needs_column_sync(&self, available: f32) -> bool {
+        self.cols.needs_sync(available, COLUMN_SPECS.len())
+    }
+
+    fn sync_column_widths(&mut self, available: f32) -> bool {
+        self.cols.sync(available, &COLUMN_SPECS)
+    }
+}
+
 impl TableDelegate for ExchangeTableDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        2
+        COLUMN_SPECS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -123,10 +136,11 @@ impl TableDelegate for ExchangeTableDelegate {
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
+        let width = self.cols.width_for(col_ix, &COLUMN_SPECS);
         match col_ix {
-            0 => Column::new("symbol", tr!("app.market_screener.symbol")).width(px(72.)),
+            0 => Column::new("symbol", tr!("app.market_screener.symbol")).width(width),
             _ => Column::new("size", tr!("app.market_screener.size"))
-                .width(px(84.))
+                .width(width)
                 .text_right(),
         }
     }

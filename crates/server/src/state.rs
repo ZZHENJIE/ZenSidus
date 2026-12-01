@@ -20,6 +20,8 @@ use protocol::{BarKind, Channels, Frame};
 pub enum UpstreamCommand {
     Subscribe(anysdk::alpaca_stream::StockSubscription),
     Unsubscribe(anysdk::alpaca_stream::StockSubscription),
+    SubscribeNews,
+    UnsubscribeNews,
 }
 
 /// 会话令牌的存活时长:客户端断线后在这个窗口内重连可凭令牌免输动态码。
@@ -90,6 +92,16 @@ impl AppState {
                 .send(UpstreamCommand::Unsubscribe(diff.unsubscribe))
         {
             tracing::warn!(error = %err, "upstream actor gone");
+        }
+        if let Some(subscribe_news) = diff.news {
+            let cmd = if subscribe_news {
+                UpstreamCommand::SubscribeNews
+            } else {
+                UpstreamCommand::UnsubscribeNews
+            };
+            if let Err(err) = self.upstream_tx.send(cmd) {
+                tracing::warn!(error = %err, "upstream actor gone");
+            }
         }
     }
 
@@ -162,14 +174,23 @@ pub fn spawn(
     let mut news_status = news.status();
 
     tokio::spawn(async move {
-        let _stream_alive = stock; // 保活:Drop 最后句柄 = 关流
+        let _stock_alive = stock; // 保活:Drop 最后句柄 = 关流
+        let _news_alive = news; // 保活:Drop 最后句柄 = 关流
         while let Some(command) = upstream_rx.recv().await {
             let result = match command {
                 UpstreamCommand::Subscribe(subscription) => {
-                    _stream_alive.subscribe(&subscription).await
+                    _stock_alive.subscribe(&subscription).await
                 }
                 UpstreamCommand::Unsubscribe(subscription) => {
-                    _stream_alive.unsubscribe(&subscription).await
+                    _stock_alive.unsubscribe(&subscription).await
+                }
+                UpstreamCommand::SubscribeNews => {
+                    tracing::info!("subscribing upstream news stream (*)");
+                    _news_alive.subscribe_all().await
+                }
+                UpstreamCommand::UnsubscribeNews => {
+                    tracing::info!("unsubscribing upstream news stream (*)");
+                    _news_alive.unsubscribe_all().await
                 }
             };
             if let Err(err) = result {
@@ -229,10 +250,9 @@ pub fn spawn(
         }
     });
 
-    // 新闻推送泵(句柄随泵保活)。
+    // 新闻推送泵(流句柄由上游订阅 actor 保活)。
     let news_pump_state = Arc::clone(&state);
     tokio::spawn(async move {
-        let _stream_alive = news;
         loop {
             match news_rx.recv().await {
                 Ok(message) => {

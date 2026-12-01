@@ -26,10 +26,11 @@ crates/server/src/
 │                 # 不符回 AuthFail 后断开)→ Welcome 对时+轮换下发令牌+版本 →
 │                 # 心跳(客户端 10s Ping,60s 无帧判死)→ Subscribe/Unsubscribe
 │                 # → RPC 帧转 rpc::handle;单客户端失败不影响其他会话
-├── hub.rs        # SubscriptionHub:per-client 意愿(符号键大写归一,symbol+Channels)
-│                 # → 上游并集(引用计数),apply_subscribe/apply_unsubscribe/
-│                 # remove_client 返回 HubDiff;subscribed(client,symbol,channels)
-│                 # 是 fan_out 路由的查表判定;纯逻辑,测试锚定并集/去重/引用计数
+├── hub.rs        # SubscriptionHub:per-client 意愿(符号键大写归一,symbol+Channels)+
+│                 # 新闻客户端集合(news)→ 上游并集(引用计数),apply_subscribe/
+│                 # apply_unsubscribe/remove_client 返回 HubDiff(含股票差量与
+│                 # news: Option<bool> 0→≥1 / ≥1→0 触发上游 subscribe_all /
+│                 # unsubscribe_all);subscribed/news_wants 是 fan_out 路由查表判定
 ├── rpc.rs        # RPC id 路由 + handlers:bars(带 RestProgress 进度帧)/news
 │                 # 回填/日历族/screener 导出(经 finviz_data::screener_cells 定型)/
 │                 # 搜索/翻译/snapshot;错误统一 rpc_error(what) 字符串
@@ -104,8 +105,11 @@ server 侧 intern);推送 `Quote`/`Trade`/`Bar`/`News`;RPC 请求-响应按 id
    锚定了这些行为,改了行为要同步改测试。
 4. `fan_out` 是**纯路由分发**(2026-11-23 起):Quote/Trade/Bar 按 hub 订阅表
    只发给订阅了该符号对应通道的客户端(`hub.subscribed` 查表,符号键大写
-   归一),News 按 NEWS 位只发给订阅新闻的客户端(客户端 attach 时发
-   `Subscribe{symbols:[], channels:NEWS}`);订阅协商全在 SubscriptionHub
+   归一),News 按 NEWS 位只发给订阅新闻的客户端(客户端 `Hub::set_news` 维护
+   0↔1 引用计数发 `Subscribe/Unsubscribe{symbols:[], channels:NEWS}`,服务端
+   `HubDiff.news` 按 0→≥1 / ≥1→0 驱动上游 `NewsStream::subscribe_all()` /
+   `unsubscribe_all()`,注意 anysdk `NewsStream` 连接后初始 `desired` 为空,
+   必须显式 `subscribe_all` 上游才会推文章);订阅协商全在 SubscriptionHub
    (纯逻辑)。排查"客户端收不到推送"先看 HubDiff 是否为空(并集没变化就
    不会下发),再看客户端是否订阅了该符号/新闻通道(路由按订阅表丢弃)。
    **server 不做行情计算**(规则过滤/桶聚合都在客户端)——VPS 算力约束,

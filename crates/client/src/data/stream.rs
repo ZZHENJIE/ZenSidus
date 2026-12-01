@@ -257,40 +257,52 @@ pub trait NewsConsumer: Sized + 'static {
 
 /// The market-wide news push pump: one broadcast receiver of the server's
 /// NEWS channel, every article handed to [`NewsConsumer::on_news`] on the
-/// main thread. It runs for the consumer's whole lifetime (news is
-/// low-frequency, so consuming it costs nothing and the table stays
-/// current) and ends with the consumer. 纯推送,无拉取——表格从订阅时刻起
-/// 累积。
+/// main thread. Wire subscription and reconnect replay live in the hub
+/// (`Hub::set_news`, refcounted across consumers); releasing or removing the
+/// consumer unsubscribes its share automatically. 纯推送,无拉取——表格从订阅
+/// 时刻起累积。
 pub struct NewsPump {
+    subscriber: EntityId,
     pump: Option<Task<()>>,
 }
 
 impl NewsPump {
-    /// Full lifecycle wiring: the hub-status observer (Connected → attach,
-    /// anything else → stop; a torn-down connection leaves a dead pump task
-    /// behind — dropping the handle lets the reconnect rebuild it).
+    /// Full lifecycle wiring: register on the hub's NEWS refcount (replayed
+    /// on every `Connected`), install the release guard to unsubscribe on drop,
+    /// and observe hub status (`Connected` → attach, anything else → stop).
     pub fn new<T: NewsConsumer>(cx: &mut Context<T>) -> Self {
+        let subscriber = cx.entity_id();
         let hub = cx.global::<AppState>().hub.clone();
+        hub.update(cx, |hub, _| hub.set_news(subscriber, true));
+
         cx.observe(&hub, |this, hub, cx| match hub.read(cx).status() {
             ServerStatus::Connected => this.news_pump().attach(cx),
             _ => this.news_pump().stop(),
         })
         .detach();
-        Self { pump: None }
+
+        let release_hub = hub.clone();
+        cx.on_release(move |_, cx| {
+            release_hub.update(cx, |hub, _| hub.set_news(subscriber, false));
+        })
+        .detach();
+
+        Self {
+            subscriber,
+            pump: None,
+        }
     }
 
-    /// Attach the pump: send the NEWS-channel subscription frame (server
-    /// routes News by it; per-session idempotent, re-sent on every attach —
-    /// the `Connected` replay) and open the broadcast receiver. Silent
-    /// no-op while the server is down.
+    /// Attach the broadcast receiver pump. Silent no-op while the server is
+    /// down or the pump is already running (wire NEWS subscription and replay
+    /// are handled by `Hub`).
     pub fn attach<T: NewsConsumer>(&mut self, cx: &mut Context<T>) {
-        let Ok(server) = AppState::server(cx) else {
-            return;
-        };
-        server.subscribe(Vec::new(), protocol::Channels::NEWS);
         if self.pump.is_some() {
             return;
         }
+        let Ok(server) = AppState::server(cx) else {
+            return;
+        };
         let mut rx = server.news_messages();
         self.pump = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -327,5 +339,13 @@ impl NewsPump {
     /// rebuild on the next `Connected`).
     pub fn stop(&mut self) {
         self.pump = None;
+    }
+
+    /// Drop this consumer's NEWS subscription and stop the pump — the dock
+    /// panel's `on_removed` path (`on_release` covers drop as well).
+    pub fn unsubscribe(&mut self, cx: &mut App) {
+        let hub = cx.global::<AppState>().hub.clone();
+        hub.update(cx, |hub, _| hub.set_news(self.subscriber, false));
+        self.stop();
     }
 }

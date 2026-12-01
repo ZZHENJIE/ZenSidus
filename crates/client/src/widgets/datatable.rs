@@ -3,6 +3,7 @@
 //! loading/empty placeholders.
 
 pub mod calendar;
+pub mod layout;
 pub mod news;
 pub mod quote;
 pub mod screener;
@@ -10,6 +11,7 @@ pub mod trades;
 pub mod watchlist;
 
 pub use calendar::{EarningsDelegate, EconomicDelegate, IPODelegate};
+pub use layout::{AutoColumns, AutoWidthTable, ColumnSpec};
 pub use news::{MarketNewsDelegate, StockNewsDelegate};
 pub use quote::{QuoteSide, QuoteSideDelegate};
 pub use screener::{ExchangeTableDelegate, StockScreenerDelegate};
@@ -20,7 +22,7 @@ use chrono::Utc;
 use gpui_kit::{
     App, AppContext as _, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, Stateful, Styled as _, TextRun, WeakEntity, Window,
-    base::h_flex,
+    base::{ElementExt as _, h_flex},
     component::{
         ActiveTheme as _, Sizable as _,
         spinner::Spinner,
@@ -157,11 +159,43 @@ pub fn new_table_state<T: TableDelegate>(
     cx.new(|cx| TableState::new(new_entity(cx), window, cx).col_movable(false))
 }
 
-/// The table element every table panel renders.
-pub fn table_render<T: TableDelegate>(state: &Entity<TableState<T>>) -> impl IntoElement {
-    DataTable::new(state)
-        .bordered(false)
-        .scrollbar_visible(true, true)
+/// The table element every table panel renders. Measures the table's resolved
+/// container width during prepaint and redistributes columns whenever the panel
+/// width (or dynamic column count) changes.
+pub fn table_render<T: AutoWidthTable>(state: &Entity<TableState<T>>) -> impl IntoElement {
+    let weak = state.downgrade();
+    div()
+        .size_full()
+        .relative()
+        .child(
+            DataTable::new(state)
+                .bordered(false)
+                .scrollbar_visible(true, true),
+        )
+        .on_prepaint(move |bounds, window, cx| {
+            // Reserve `TableDelegate::render_last_empty_col`'s built-in `w_3`
+            // (0.75 rem) trailing spacer so exact-fit columns never overflow
+            // into a spurious horizontal scrollbar.
+            let trailing = (f32::from(window.rem_size()) * 0.75).ceil();
+            let available = (f32::from(bounds.size.width) - trailing).max(0.0);
+            if available <= 0.0 {
+                return;
+            }
+            let Some(entity) = weak.upgrade() else {
+                return;
+            };
+            if !entity.read(cx).delegate().needs_column_sync(available) {
+                return;
+            }
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |table, cx| {
+                    if table.delegate_mut().sync_column_widths(available) {
+                        table.refresh(cx);
+                        cx.notify();
+                    }
+                });
+            });
+        })
 }
 
 /// Centered spinner for `TableDelegate::render_loading`.
