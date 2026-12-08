@@ -277,6 +277,8 @@ app:
     connection: Connection
     server_addr: Server address
     server_addr_desc: "Server address as host:port, e.g. server.example.com:9720."
+    server_proxy: Proxy address
+    server_proxy_desc: "Optional SOCKS5 / HTTP proxy (e.g. 127.0.0.1:7890, socks5://…, http://…, with optional user:pass@). Leave empty to connect directly; applies on next connect."
     server_tls: TLS
     server_tls_desc: "TLS is terminated by nginx on the server; keep this on when connecting through it."
     server_tls_cert: TLS certificate path

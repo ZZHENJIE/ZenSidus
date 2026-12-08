@@ -141,8 +141,9 @@ crates/client/src/
 │                        # widgets/dialog;绑定 Dialog::on_ok + PressEnter 直接提交后
 │                        # defer 关窗 + committed 防重入)
 └── utils.rs             # app_dir + tr! 宏;utils/ 子模块:
-                         # server(ServerClient:唯一对外 TCP 连接 + RPC)/
-                         # settings(LANGUAGES/update_settings/Server 配置)/
+                         # server(ServerClient:唯一对外 TCP 连接 + RPC;server/proxy.rs
+                         # 可选 SOCKS5/HTTP CONNECT 代理隧道,含远程域名解析与可选认证)/
+                         # settings(LANGUAGES/update_settings/Server 配置含 proxy)/
                          # theme / state(AppState + audio + hub +
                          # tokio_runtime)/
                          # message(MessageLog)/ icons / assets(rust-embed)/

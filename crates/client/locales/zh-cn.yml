@@ -277,6 +277,8 @@ app:
     connection: 连接
     server_addr: 服务器地址
     server_addr_desc: 服务器地址,形如 host:port,如 server.example.com:9720。
+    server_proxy: 代理地址
+    server_proxy_desc: 可选 SOCKS5 / HTTP 代理(如 127.0.0.1:7890、socks5://…、http://…,支持 user:pass@)。留空直连,下次连接生效。
     server_tls: TLS
     server_tls_desc: TLS 由服务器端的 nginx 终结;经其连接时保持开启。
     server_tls_cert: TLS 证书路径

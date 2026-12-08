@@ -185,6 +185,9 @@ impl Translate {
 pub struct Server {
     /// 服务器地址(`host:port`;TLS 由服务器 Nginx 终结)。
     pub addr: String,
+    /// 可选代理地址(`127.0.0.1:7890` / `socks5://…` / `http://…`,支持
+    /// `user:pass@`);空 = 直连。
+    pub proxy: String,
     /// true = TLS 连接。
     pub tls: bool,
     /// 固定校验的证书 PEM 路径(CF Origin 证书不在公共信任链);空 = 标准
@@ -201,6 +204,7 @@ impl Server {
         (!addr.is_empty() && !code.is_empty()).then(|| ServerConfig {
             addr: addr.to_string(),
             code: code.to_string(),
+            proxy: (!self.proxy.trim().is_empty()).then(|| self.proxy.trim().to_string()),
             tls: self.tls,
             tls_cert: (!self.tls_cert.trim().is_empty())
                 .then(|| PathBuf::from(self.tls_cert.trim())),

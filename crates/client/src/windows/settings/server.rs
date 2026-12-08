@@ -99,6 +99,13 @@ impl SettingsWindow {
                     )
                     .item(
                         SettingItem::new(
+                            tr!("app.settings.server_proxy"),
+                            text_setting(|s| &s.server.proxy, |s, v| s.server.proxy = v),
+                        )
+                        .description(tr!("app.settings.server_proxy_desc")),
+                    )
+                    .item(
+                        SettingItem::new(
                             tr!("app.settings.server_tls"),
                             SettingField::switch(
                                 |cx| cx.global::<AppState>().settings.server.tls,

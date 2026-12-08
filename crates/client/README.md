@@ -36,7 +36,7 @@
   构建,市场新闻为纯推送订阅)
 - **对话框**:代码联想搜索、翻译、筛选预设编辑(含市场筛选器)、通用删除确认、
   连接动态码(6 格 OtpInput,填满即确认);均为 `open_*(window, cx, …)` 入口
-- **设置窗口**:通用(语言/主题色)、服务器(连接/地址/TLS)、市场筛选器(交易所规则)、小时钟、日志(按天查看)、关于(客户端/服务器版本)
+- **设置窗口**:通用(语言/主题色)、服务器(连接/地址/代理/TLS)、市场筛选器(交易所规则)、小时钟、日志(按天查看)、关于(客户端/服务器版本)
 - **国际化**:全部文案走 rust-i18n(zh-cn / en-us)
 - **主题**:Zen Sidus 设计令牌 → GPUI 主题(唯一允许原始色值的层),settings 可覆盖
 - **自绘标题栏**:空白区拖拽、Windows 原生窗口控制按钮、macOS 红绿灯
@@ -103,8 +103,8 @@ src/
     ├── settings.rs       # Settings(语言/主题/server/翻译/自选/窗口状态)持久化,
     │                     #   update_settings 是唯一落盘入口
     ├── theme.rs          # Zen Sidus 设计令牌 → GPUI 主题
-    ├── server.rs         # ServerClient:到 server 的唯一 TCP 连接(TLS/TOTP/会话令牌/
-    │                     #   RPC id 路由/推送广播/时钟估计)
+    ├── server.rs         # ServerClient:到 server 的唯一 TCP 连接(可选 SOCKS5/HTTP 代理、TLS/
+    │                     #   TOTP/会话令牌/RPC id 路由/推送广播/时钟估计);server/proxy.rs 代理隧道
     ├── state.rs          # AppState 全局(设置 + 音频线程 + Hub + tokio runtime)
     ├── state/            # hub.rs(订阅并集 + 重放 + staleness 看门狗)、
     │                     #   stream_dispatch.rs(推送过滤阶段)、audio.rs

@@ -9,6 +9,8 @@
 //! 拿广播接收端与命令发送端。订阅重放不在本模块——期望状态归 [`crate::utils::state::Hub`]
 //! 所有,它在每次 `Connected` 事件时重发并集(与旧 Hub 同语义)。
 
+mod proxy;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
@@ -17,7 +19,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::time::Duration;
 
-use anyhow::Context as _;
 use chrono::{TimeZone, Utc};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -90,6 +91,8 @@ pub struct ServerConfig {
     /// `host:port`。
     pub addr: String,
     pub code: String,
+    /// 可选代理(`127.0.0.1:7890` / `socks5://…` / `http://…`);`None` = 直连。
+    pub proxy: Option<String>,
     /// true = TLS(服务器 Nginx 终结 TLS)。
     pub tls: bool,
     /// 固定校验的证书(PEM;CF Origin 证书不在公共信任链)。`None` = 标准
@@ -611,20 +614,13 @@ trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 
 async fn connect_stream(config: &ServerConfig) -> anyhow::Result<BoxStream> {
-    // 带上目标地址:解析失败(如缺端口)与远端 RST 在日志里才分得清。
-    let tcp = tokio::net::TcpStream::connect(&config.addr)
-        .await
-        .with_context(|| format!("tcp connect {}", config.addr))?;
-    tcp.set_nodelay(true)?;
+    let tcp = proxy::connect_tcp(&config.addr, config.proxy.as_deref()).await?;
     if !config.tls {
         return Ok(Box::new(tcp));
     }
 
-    let host = config
-        .addr
-        .rsplit_once(':')
-        .map(|(host, _)| host.to_string())
-        .unwrap_or_else(|| config.addr.clone());
+    let (host, _) = proxy::split_host_port(&config.addr)
+        .unwrap_or_else(|_| (config.addr.clone(), 0));
     let server_name = rustls::pki_types::ServerName::try_from(host)
         .map_err(|err| anyhow::anyhow!("invalid server name: {err}"))?;
 
