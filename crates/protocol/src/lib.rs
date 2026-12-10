@@ -328,6 +328,7 @@ mod tests {
                     start: Some("2026-01-02".into()),
                     end: None,
                     limit: 1000,
+                    source: rpc::BarSource::Alpaca,
                 },
             },
             Frame::RpcResponse {

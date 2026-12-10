@@ -156,6 +156,8 @@ app:
     no_symbol: Pick a symbol from the toolbar search
     no_data: No chart data for this symbol
     not_connected: The server is not connected
+    source_alpaca: Alpaca
+    source_finviz: Finviz
     waiting: Waiting for the first bar…
     load_failed: Failed to load chart history
     timeframe: Timeframe
@@ -230,6 +232,13 @@ app:
     # 通用页
     general: General
     about: About
+    chart: Chart
+    chart_desc: "Chart history source and the screener chart view's timeframe."
+    chart_source: Chart data source
+    chart_source_desc: "Upstream of the K-line history (live candles always come from the trade stream). Alpaca = REST market data; Finviz = Elite export. Open charts reload automatically on change."
+    chart_screener_timeframe: Screener chart timeframe
+    chart_screener_timeframe_desc: "K-line timeframe of the stock screener's Chart view; the server maps to the nearest bar size where Finviz lacks one. Charts rebuild automatically on change."
+    chart_hint: Changes apply instantly and are saved automatically.
     about_client_version: Client version
     about_server_version: Server version
     about_not_connected: Not connected

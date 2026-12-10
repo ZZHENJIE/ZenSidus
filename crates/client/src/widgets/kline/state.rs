@@ -9,6 +9,7 @@
 use chrono::Datelike as _;
 
 use crate::data::api::Bar;
+use protocol::rpc::BarSource;
 
 use super::scale;
 
@@ -165,6 +166,8 @@ const RIGHT_MARGIN: f32 = 5.;
 pub struct KlineState {
     symbol: Option<String>,
     timeframe: Timeframe,
+    /// 历史数据源(Alpaca REST / Finviz 导出);实时蜡烛仍走 trade 流。
+    bar_source: BarSource,
     /// 历史 + 实时合并后的 bars,按 `time_ms` 升序。
     bars: Vec<Bar>,
     viewport: Viewport,
@@ -182,6 +185,7 @@ impl KlineState {
         Self {
             symbol: None,
             timeframe,
+            bar_source: BarSource::default(),
             bars: Vec::new(),
             viewport: Viewport {
                 right_ix: DEFAULT_SPAN,
@@ -200,6 +204,21 @@ impl KlineState {
 
     pub fn timeframe(&self) -> Timeframe {
         self.timeframe
+    }
+
+    pub fn bar_source(&self) -> BarSource {
+        self.bar_source
+    }
+
+    /// 切换历史数据源:不清空旧图(与切周期同语义,历史到位前的过渡
+    /// 画面保留),实时蜡烛不受影响。
+    pub fn set_bar_source(&mut self, source: BarSource) -> bool {
+        if self.bar_source == source {
+            return false;
+        }
+        self.bar_source = source;
+        self.pending_viewport_reset = true;
+        true
     }
 
     pub fn bars(&self) -> &[Bar] {

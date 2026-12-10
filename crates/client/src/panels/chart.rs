@@ -53,16 +53,35 @@ impl Panel for ChartPanel {
             .and_then(Timeframe::parse)
             .unwrap_or_default();
 
-        let kline = cx.new(|_| KlineState::new(persisted_timeframe));
+        // The history data source comes from the global settings (the
+        // settings window is its only editor); the per-instance timeframe
+        // stays dumped with the panel.
+        let bar_source = cx.global::<AppState>().settings.chart.bar_source;
+
+        let kline = cx.new(|_| {
+            let mut state = KlineState::new(persisted_timeframe);
+            state.set_bar_source(bar_source);
+            state
+        });
 
         // The element paints from the state entity; viewport/interaction
         // changes notify it and this observer keeps the panel repainting.
         cx.observe(&kline, |_, _, cx| cx.notify()).detach();
 
-        // Follow settings changes (e.g. a language switch) to retranslate
-        // the title.
-        cx.observe_global_in::<AppState>(window, |_, _, cx| cx.notify())
-            .detach();
+        // Follow settings changes: a language switch retranslates the title;
+        // a data-source edit reloads every open chart's history from the new
+        // upstream.
+        cx.observe_global_in::<AppState>(window, |this, _, cx| {
+            let source = cx.global::<AppState>().settings.chart.bar_source;
+            let changed = this
+                .kline
+                .update(cx, |state, _| state.set_bar_source(source));
+            if changed {
+                Self::refresh(this.kline.downgrade(), cx);
+            }
+            cx.notify();
+        })
+        .detach();
 
         let mut this = Self {
             focus_handle: cx.focus_handle(),
@@ -208,7 +227,8 @@ impl gpui_kit::base::dock::Panel for ChartPanel {
     }
 
     /// Persist the followed symbol + timeframe per instance; `new` reads
-    /// them back.
+    /// them back. Data source / default timeframe live in the global
+    /// settings, not here.
     fn dump(&self, cx: &App) -> PanelState {
         let mut state = PanelState::new(Self::NAME);
         state.info = PanelInfo::Panel(serde_json::json!({
@@ -281,7 +301,8 @@ impl gpui_kit::component::dock::Panel for ChartPanel {
 
     /// Pinned to the trailing end of the title bar: the timeframe dropdown
     /// (the `toolbar_buttons` contract is `Vec<Button>`, which cannot carry
-    /// a popup-anchored element, so the selector lives here instead).
+    /// a popup-anchored element, so the selector lives here instead). The
+    /// history data source lives in the settings window.
     fn title_suffix(
         &mut self,
         window: &mut Window,

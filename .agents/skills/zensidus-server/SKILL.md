@@ -31,9 +31,12 @@ crates/server/src/
 │                 # apply_unsubscribe/remove_client 返回 HubDiff(含股票差量与
 │                 # news: Option<bool> 0→≥1 / ≥1→0 触发上游 subscribe_all /
 │                 # unsubscribe_all);subscribed/news_wants 是 fan_out 路由查表判定
-├── rpc.rs        # RPC id 路由 + handlers:bars(带 RestProgress 进度帧)/news
-│                 # 回填/日历族/screener 导出(经 finviz_data::screener_cells 定型)/
-│                 # 搜索/翻译/snapshot;错误统一 rpc_error(what) 字符串
+├── rpc.rs        # RPC id 路由 + handlers:bars(带 RestProgress 进度帧;`source`
+│                 #   选 Alpaca REST / Finviz `/export/stock`——后者单标的、无进度帧、
+│                 #   timeframe 就近映射(2/3→1、10→5、30→15 分钟)、`MM/DD/YYYY
+│                 #   [HH:MM AM/PM]` 美东墙钟→毫秒,vwap/trade_count 填 0)/news
+│                 #   回填/日历族/screener 导出(经 finviz_data::screener_cells 定型)/
+│                 #   搜索/翻译/snapshot;错误统一 rpc_error(what) 字符串
 ├── mapping.rs    # anysdk StockMessage/NewsMessage → protocol Frame(纯函数 +
 │                 # 测试;Quote/Trade/Bar 条件位与 tape 处理)
 ├── executor.rs   # ReqwestExecutor(HttpExecutor<reqwest::Client> 唯一实现)+

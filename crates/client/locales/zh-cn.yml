@@ -156,6 +156,8 @@ app:
     no_symbol: 从工具栏搜索选择标的
     no_data: 该标的无K线数据
     not_connected: 服务器行情流未连接
+    source_alpaca: Alpaca
+    source_finviz: Finviz
     waiting: 等待第一根K线…
     load_failed: 加载K线历史失败
     timeframe: 时间周期
@@ -230,6 +232,13 @@ app:
     # 通用页
     general: 通用
     about: 关于
+    chart: 图表
+    chart_desc: K 线历史数据源与筛选器图表视图的周期。
+    chart_source: 图表数据源
+    chart_source_desc: 历史 K 线的上游(实时蜡烛始终来自成交流)。Alpaca = REST 行情;Finviz = Elite 导出。变更后已打开的图表自动重拉。
+    chart_screener_timeframe: 筛选器图表周期
+    chart_screener_timeframe_desc: 股票筛选器 Chart 视图的 K 线周期;Finviz 缺少部分分钟档时服务端就近取档。变更后图表自动重建。
+    chart_hint: 修改即时生效并自动保存。
     about_client_version: 客户端版本
     about_server_version: 服务器版本
     about_not_connected: 未连接

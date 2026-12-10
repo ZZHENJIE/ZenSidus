@@ -156,6 +156,25 @@ fn build_timestamp(date: &str, time: &str) -> anyhow::Result<i64> {
     Ok(local.timestamp())
 }
 
+/// Stock K-line export date cell (`MM/DD/YYYY`) → Unix **milliseconds** at
+/// that US-Eastern midnight (chart buckets anchor to the exchange day).
+pub fn stock_bar_timestamp(date: &str, time: &str) -> anyhow::Result<i64> {
+    let d = NaiveDate::parse_from_str(date.trim(), "%m/%d/%Y")
+        .with_context(|| format!("failed to parse date: {date:?}"))?;
+    let t = NaiveTime::parse_from_str(time.trim(), "%H:%M")
+        .with_context(|| format!("failed to parse time: {time:?}"))?;
+    let naive = d.and_time(t);
+    let local = New_York
+        .from_local_datetime(&naive)
+        .single()
+        .with_context(|| {
+            format!(
+                "local time {naive} is ambiguous or nonexistent at the US Eastern DST transition"
+            )
+        })?;
+    Ok(local.timestamp_millis())
+}
+
 use anysdk::finviz_sdk::calendar::{earnings, economic};
 
 #[cfg(test)]

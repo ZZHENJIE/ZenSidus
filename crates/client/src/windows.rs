@@ -483,7 +483,7 @@ fn window_options(
         }),
         display_id: display_id.map(|id| id.into()),
         kind: match window_type {
-            WindowType::SmallClock => WindowKind::PopUp,
+            WindowType::SmallClock | WindowType::ETFLinkCalc(_) => WindowKind::PopUp,
             _ => WindowKind::Normal,
         },
         window_bounds: Some(window_bounds),

@@ -15,7 +15,7 @@ SDK 源码——旧 `crates/alpaca-api` / `crates/finviz-api` 已删除;SDK 的�
 |---|---|
 | `anysdk::alpaca_sdk` | Alpaca 市场 HTTP/REST(data-only,无交易):bars / quotes / trades / auctions / snapshots / meta / news;`Feed` 枚举在此定义 |
 | `anysdk::alpaca_stream` | Alpaca WebSocket 自愈流(supervisor 模型):`StockStream` / `NewsStream` / `StockMessage` / `NewsMessage` / `StreamStatus`;`Feed` 从 alpaca_sdk 重导出 |
-| `anysdk::finviz_sdk` | Finviz Elite CSV 导出:screener(`Parameter`/`ScreenerType`/`EXPORT_COLUMNS`)+ calendar(economic / earnings);**全部字段保留导出原文** |
+| `anysdk::finviz_sdk` | Finviz Elite CSV 导出:screener(`Parameter`/`ScreenerType`/`EXPORT_COLUMNS`)+ calendar(economic / earnings)+ stock(`stock_bars` K 线导出:`stock::Parameter{ticker,timeframe,range}`/`Timeframe{d,w,m,i1..i30,h,h2,h4}`/`Range`/`Bar{date,open,high,low,close,volume}`);**全部字段保留导出原文** |
 | `anysdk::utils` | 核心架构:`HttpExecutor` / `Method` / `HttpResponse` / 泛型 `Client` |
 
 ## Client 构造(本项目集成点:server)
@@ -107,6 +107,12 @@ let page = client.news(&anysdk::alpaca_sdk::news::Params {
   `EXPORT_COLUMNS: &[(u16, &str)]`;客户端方法 `screener()` / `market_screener()`
 - calendar:`economic_calendar(Parameter { from, to })`(字符串日期,SDK 不做
   周对齐)、`earnings_calendar(from: &str)`(`YYYY-MM-DD`,**不再是 `NaiveDate`**)
+- stock K 线:`stock_bars(stock::Parameter)` → `Vec<stock::Bar>`(`/export/stock?t=&p=&r=`,
+  旧式 `.ashx` 路径会 301 不能用);`Bar.date` 是**原文日期单元格**——日线
+  `MM/DD/YYYY`、分钟/小时级 `MM/DD/YYYY HH:MM AM/PM`(交易所时区),SDK 不做
+  时区换算,消费方(本项目 server)自行解析;`Timeframe`/`Range` 的 serde 形态
+  是线上值(`"i5"`/`"ytd"`)便于配置持久化;Finviz **没有 2/3/10 分钟档**,
+  服务端映射时就近落 1/5/15 分钟
 - **verbatim 原则**:SDK 保留导出单元格原文——时间字段是字符串、无时区换算、
   无 "All Day" 归一。美东时间戳换算与经济日历的周窗口在**本项目
   `gateway_sdk::finviz`** 完成(`economic_rows` / `earnings_rows` /

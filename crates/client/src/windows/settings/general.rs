@@ -1,4 +1,5 @@
-//! Settings → General: UI language and the theme colors.
+//! Settings → General: UI language, the theme colors, and the chart
+//! defaults (history data source + the screener chart view's timeframe).
 
 use gpui_kit::{
     Entity, SharedString,
@@ -10,8 +11,10 @@ use gpui_kit::{
 };
 
 use crate::tr;
+use crate::utils::settings::{self, ChartTimeframe};
 use crate::utils::state::AppState;
-use crate::utils::{AppIcon, settings};
+use crate::utils::AppIcon;
+use crate::widgets::kline::Timeframe;
 use crate::windows::settings::SettingsWindow;
 
 fn language_field() -> SettingField<SharedString> {
@@ -27,6 +30,68 @@ fn language_field() -> SettingField<SharedString> {
         },
     )
     .default_value(settings::LANGUAGES[0].0)
+}
+
+/// K 线历史数据源下拉:变更即落盘,已开图表经 AppState 观察者自动重拉。
+fn bar_source_field() -> SettingField<SharedString> {
+    SettingField::dropdown(
+        [
+            (SharedString::from("alpaca"), tr!("app.chart.source_alpaca")),
+            (SharedString::from("finviz"), tr!("app.chart.source_finviz")),
+        ]
+        .to_vec(),
+        |cx| {
+            let source = cx.global::<AppState>().settings.chart.bar_source;
+            SharedString::from(
+                match source {
+                    protocol::rpc::BarSource::Alpaca => "alpaca",
+                    protocol::rpc::BarSource::Finviz => "finviz",
+                }
+                .to_string(),
+            )
+        },
+        |value, cx| {
+            let source = match value.as_ref() {
+                "finviz" => protocol::rpc::BarSource::Finviz,
+                _ => protocol::rpc::BarSource::Alpaca,
+            };
+            settings::update_settings(cx, |s| s.chart.bar_source = source);
+        },
+    )
+    .default_value(SharedString::from("alpaca"))
+}
+
+/// 筛选器 Chart 视图的 K 线周期下拉:变更即落盘,已开的筛选器面板经
+/// AppState 观察者清空图卡重建。
+fn screener_timeframe_field() -> SettingField<SharedString> {
+    SettingField::dropdown(
+        Timeframe::ALL
+            .iter()
+            .map(|tf| {
+                (
+                    SharedString::from(tf.as_str()),
+                    SharedString::from(crate::widgets::kline::timeframe_item_label(*tf).to_string()),
+                )
+            })
+            .collect(),
+        |cx| {
+            SharedString::from(
+                cx.global::<AppState>()
+                    .settings
+                    .chart
+                    .screener_timeframe
+                    .0
+                    .as_str(),
+            )
+        },
+        |value, cx| {
+            let Some(tf) = Timeframe::parse(value.as_ref()) else {
+                return;
+            };
+            settings::update_settings(cx, |s| s.chart.screener_timeframe = ChartTimeframe(tf));
+        },
+    )
+    .default_value(SharedString::from(Timeframe::default().as_str()))
 }
 
 impl SettingsWindow {
@@ -49,6 +114,26 @@ impl SettingsWindow {
                 tr!("app.settings.language"),
                 language_field(),
             )))
+            .group(
+                SettingGroup::new()
+                    .title(tr!("app.settings.chart"))
+                    .description(tr!("app.settings.chart_desc"))
+                    .item(
+                        SettingItem::new(
+                            tr!("app.settings.chart_source"),
+                            bar_source_field(),
+                        )
+                        .description(tr!("app.settings.chart_source_desc")),
+                    )
+                    .item(
+                        SettingItem::new(
+                            tr!("app.settings.chart_screener_timeframe"),
+                            screener_timeframe_field(),
+                        )
+                        .description(tr!("app.settings.chart_screener_timeframe_desc")),
+                    )
+                    .footer(|_, _| Label::new(tr!("app.settings.chart_hint"))),
+            )
             .group(
                 SettingGroup::new()
                     .title(tr!("app.settings.theme"))

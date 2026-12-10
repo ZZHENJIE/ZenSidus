@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::utils::server::ServerConfig;
+use crate::widgets::kline::Timeframe;
 use gpui_kit::{App, SharedString};
+use protocol::rpc::BarSource;
 
 /// How long `update_settings` waits before writing the file, so a burst of
 /// mutations (typing in a text field, dragging a color picker, a dock
@@ -90,6 +92,9 @@ pub struct Settings {
     pub language: String,
     pub theme: super::Theme,
     pub server: Server,
+    /// Chart defaults (history data source + screener chart timeframe), the
+    /// settings window's General page is their only editor.
+    pub chart: Chart,
     /// Saved screener presets. The section key stays `finviz` so older
     /// settings files keep loading; the export credential itself moved to
     /// the server.
@@ -111,6 +116,7 @@ impl Default for Settings {
             language: LANGUAGES[0].0.into(),
             theme: super::Theme::default(),
             server: Server::default(),
+            chart: Chart::default(),
             finviz: Finviz::default(),
             market_screener: MarketScreener::default(),
             translate: Translate::default(),
@@ -193,6 +199,41 @@ pub struct Server {
     /// 固定校验的证书 PEM 路径(CF Origin 证书不在公共信任链);空 = 标准
     /// 公共根校验。
     pub tls_cert: String,
+}
+
+/// 图表默认值(设置窗口的通用页是唯一编辑入口):历史数据源与筛选器
+/// Chart 视图的 K 线周期。改动即时生效并自动保存。
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Chart {
+    /// K 线历史数据源(Alpaca REST / Finviz 导出)。
+    pub bar_source: BarSource,
+    /// 筛选器 Chart 视图的 K 线周期(Chart 面板自身的周期按实例持久化,
+    /// 不在此列)。
+    pub screener_timeframe: ChartTimeframe,
+}
+
+/// 筛选器 Chart 视图的 K 线周期。serde 形态用 Alpaca timeframe 串
+/// (`"1Day"` 等,与面板实例 dump 的串一致);`Timeframe` 本身不派生
+/// serde,经 `as_str`/`parse` 手动往返。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChartTimeframe(#[serde(with = "chart_timeframe_serde")] pub Timeframe);
+
+/// `Timeframe` ⇄ Alpaca timeframe 字符串的 serde 适配(结构体字段级)。
+mod chart_timeframe_serde {
+    use crate::widgets::kline::Timeframe;
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(tf: &Timeframe, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(tf.as_str())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timeframe, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Timeframe::parse(&value).ok_or_else(|| {
+            serde::de::Error::unknown_variant(&value, &["1Min", "5Min", "1Day", "1Week", "1Month"])
+        })
+    }
 }
 
 impl Server {

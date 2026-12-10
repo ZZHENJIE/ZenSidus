@@ -28,6 +28,7 @@ use crate::tr;
 use crate::utils::AppIcon;
 use crate::utils::state::AppState;
 use crate::widgets::datatable::{self, StockScreenerDelegate};
+use protocol::rpc::BarSource;
 use crate::widgets::dialog::{open_confirm_dialog, open_screener_preset_dialog};
 use crate::widgets::kline::{
     self, KlineState, Timeframe,
@@ -51,6 +52,8 @@ pub struct StockScreenerPanel {
     /// The chart view's K-line timeframe; switching clears every chart state
     /// and the visible range re-fetches.
     chart_timeframe: Timeframe,
+    /// The chart view's history source; switching clears every chart state.
+    chart_source: BarSource,
     /// Per-ticker K-line states, created lazily as the virtual list reveals
     /// them; cleared whenever the result set or the timeframe changes.
     charts: BTreeMap<String, Entity<KlineState>>,
@@ -82,7 +85,9 @@ impl Panel for StockScreenerPanel {
         let table = datatable::new_table_state(cx, window, move |_| delegate);
 
         // Preset lists are shared settings; follow edits made elsewhere
-        // (settings Finviz page or other Screener instances).
+        // (settings Finviz page or other Screener instances). The chart
+        // defaults (source / timeframe) also live there: an edit clears the
+        // chart cache so the visible range re-fetches with the new values.
         cx.observe_global_in::<AppState>(window, |this, window, cx| {
             let changed = this.table.update(cx, |state, cx| {
                 let changed = state.delegate_mut().sync_with_settings(cx);
@@ -99,6 +104,15 @@ impl Panel for StockScreenerPanel {
             this.picker
                 .set_items(StockScreenerDelegate::preset_names(cx), window, cx);
             this.picker.set_selected(current, window, cx);
+
+            let settings = &cx.global::<AppState>().settings.chart;
+            let source = settings.bar_source;
+            let timeframe = settings.screener_timeframe.0;
+            if this.chart_source != source || this.chart_timeframe != timeframe {
+                this.chart_source = source;
+                this.chart_timeframe = timeframe;
+                this.charts.clear();
+            }
             cx.notify();
         })
         .detach();
@@ -121,7 +135,8 @@ impl Panel for StockScreenerPanel {
             picker,
             table,
             view_mode: ViewMode::Table,
-            chart_timeframe: Timeframe::default(),
+            chart_timeframe: cx.global::<AppState>().settings.chart.screener_timeframe.0,
+            chart_source: cx.global::<AppState>().settings.chart.bar_source,
             charts: BTreeMap::new(),
             chart_scroll: VirtualListScrollHandle::new(),
         };
@@ -173,20 +188,11 @@ impl StockScreenerPanel {
         }
     }
 
-    /// Switch the chart view's timeframe: every chart state is invalidated;
-    /// the visible range re-fetches on the next virtual-list frame.
-    fn set_chart_timeframe(&mut self, timeframe: Timeframe, cx: &mut Context<Self>) {
-        if self.chart_timeframe == timeframe {
-            return;
-        }
-        self.chart_timeframe = timeframe;
-        self.charts.clear();
-        cx.notify();
-    }
-
     /// Follow the table's result set: whenever the tickers change, every
     /// chart state is invalidated (the visible range re-fetches); without a
-    /// Ticker column the panel falls back to the Table view.
+    /// Ticker column the panel falls back to the Table view. The chart
+    /// timeframe/source come from the shared settings (the AppState observer
+    /// in `new` applies them, clearing this cache, when an edit lands).
     fn sync_chart_set(&mut self, cx: &mut Context<Self>) {
         let tickers = self.table.read(cx).delegate().tickers();
         let same = match &tickers {
@@ -216,6 +222,7 @@ impl StockScreenerPanel {
             }
             let entity = cx.new(|_| {
                 let mut state = KlineState::new(self.chart_timeframe);
+                state.set_bar_source(self.chart_source);
                 state.set_symbol(Some(ticker.clone()));
                 state
             });
@@ -473,22 +480,17 @@ impl Render for StockScreenerPanel {
 impl StockScreenerPanel {
     /// The content view's segmented switch (Table | Chart), drawn with the
     /// TabBar segmented variant's theme tokens but as a full row: each
-    /// option takes the same width, and in chart mode the timeframe
-    /// dropdown lives **inside** the Chart segment's rectangle. The Chart
-    /// segment only renders when the export has a Ticker column.
+    /// option takes the same width. The Chart segment only renders when the
+    /// export has a Ticker column; the timeframe is a settings-window value,
+    /// no longer a dropdown in the segment.
     fn render_view_tabs(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        use gpui_kit::component::{
-            Sizable as _, button::ButtonVariants as _, menu::DropdownMenu as _,
-        };
-
         let weak = cx.weak_entity();
         let has_ticker = self.table.read(cx).delegate().ticker_column().is_some();
         let chart_mode = self.view_mode == ViewMode::Chart && has_ticker;
-        let timeframe = self.chart_timeframe;
 
         let mut track = h_flex()
             .w_full()
@@ -514,7 +516,7 @@ impl StockScreenerPanel {
             ));
 
         if has_ticker {
-            let chart_cell = segment_cell(
+            track = track.child(segment_cell(
                 "screener-tab-chart",
                 tr!("app.stock_screener.tab_chart"),
                 chart_mode,
@@ -525,36 +527,7 @@ impl StockScreenerPanel {
                     }
                 },
                 cx,
-            );
-            track = track.child(if chart_mode {
-                // Chart 激活段:选项文字与周期下拉同处一个矩形。
-                chart_cell.child(
-                    Button::new("screener-timeframe")
-                        .ghost()
-                        .small()
-                        .label(timeframe.label())
-                        .icon(IconName::ChevronDown)
-                        .dropdown_menu({
-                            let weak = weak.clone();
-                            move |menu, _, _| {
-                                kline::timeframe_menu(
-                                    timeframe,
-                                    {
-                                        let weak = weak.clone();
-                                        move |tf, cx| {
-                                            let _ = weak.update(cx, |this, cx| {
-                                                this.set_chart_timeframe(tf, cx)
-                                            });
-                                        }
-                                    },
-                                    menu,
-                                )
-                            }
-                        }),
-                )
-            } else {
-                chart_cell
-            });
+            ));
         }
         track
     }

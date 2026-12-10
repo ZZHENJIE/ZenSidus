@@ -36,10 +36,10 @@ pub use state::{KlineState, Timeframe};
 pub fn load_history(entity: WeakEntity<KlineState>, cx: &mut App) {
     // 标的与周期先读出来(query 闭包进后台后拿不到实体上下文);这里与
     // begin_load 之间无重入,两次读一致。
-    let Some((symbol, timeframe)) = entity
+    let Some((symbol, timeframe, bar_source)) = entity
         .update(cx, |state, _| {
             let symbol = state.symbol().map(str::to_owned)?;
-            Some((symbol, state.timeframe()))
+            Some((symbol, state.timeframe(), state.bar_source()))
         })
         .ok()
         .flatten()
@@ -57,6 +57,7 @@ pub fn load_history(entity: WeakEntity<KlineState>, cx: &mut App) {
                 symbol,
                 timeframe.as_str().to_string(),
                 timeframe.history_limit(),
+                bar_source,
             )
             .await
         },

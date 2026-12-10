@@ -3,17 +3,19 @@
 //! `Bars` 用 `bars_all_with_progress`,每页拉完经 `progress_tx` 发
 //! `RestProgress`(D2),终值照常走 RpcResponse。
 
+use anyhow::{Context as _, ensure};
 use anysdk::alpaca_sdk::{bars, news, snapshots};
 use tokio::sync::mpsc;
 
 use crate::finviz_data;
 use crate::state::AppState;
 use crate::web;
-use protocol::rpc::SearchItem;
+use protocol::rpc::{BarSource, SearchItem};
 use protocol::{
     Bar, EarningsItem, EconomicItem, Frame, NewsItem, RpcRequestPayload, RpcResponsePayload,
     ScreenerExport, ScreenerParameter, SnapshotItem,
 };
+use std::collections::BTreeMap;
 
 /// 处理一个 RPC 请求。`rpc_id` 是请求 id(RestProgress 帧用它回填 req_id);
 /// `progress_tx` 是该会话的下行出口(bars 进度帧专用,有界通道,与推送同源)。
@@ -55,14 +57,47 @@ pub async fn handle(
             start,
             end,
             limit,
-        } => {
+            source,
+        } => match source {
+            // Finviz 股票 K 线导出:单标的、无翻页进度(一张 CSV 一次返回),
+            // `limit>0` 取最新 limit 根。Finviz 无 2/3/10 分钟周期,由
+            // `finviz_timeframe` 落到最近可用的 1/5/15 分钟。
+            BarSource::Finviz => {
+                ensure_single_symbol(&symbols, "finviz bars")?;
+                let parameter = anysdk::finviz_sdk::stock::Parameter {
+                    ticker: symbols[0].clone(),
+                    timeframe: finviz_timeframe(&timeframe),
+                    range: None,
+                };
+                let mut bars = state
+                    .finviz
+                    .stock_bars(parameter)
+                    .await
+                    .map_err(rpc_error("finviz bars"))?;
+                if limit > 0 && bars.len() > limit as usize {
+                    let skip = bars.len() - limit as usize;
+                    bars.drain(..skip);
+                }
+                let rows: Vec<Bar> = bars
+                    .into_iter()
+                    .map(finviz_bar)
+                    .collect::<Result<_, _>>()
+                    .map_err(rpc_error("finviz bars"))?;
+                Ok(RpcResponsePayload::Bars(BTreeMap::from([(
+                    symbols[0].clone(),
+                    rows,
+                )])))
+            }
+
+            // Alpaca(默认源):
             // 实测:Alpaca 的 bars 端点缺 `start` 时不报错而是返回空
             // (`{"bars":{}}`)。客户端没传 start(Chart 面板默认不带)时,
             // 服务端按 timeframe+limit 推导一个覆盖所需根数的起点,并用
             // `sort=desc` 单页拉取——desc 顺序下第一页就是最新的 limit 根,
             // 无需翻页(继续翻只会更旧);显式传了 start/end 的调用方维持
             // 原分页语义(bars_all_with_progress + RestProgress 进度帧)。
-            let recent = start.is_none() && end.is_none() && limit > 0;
+            BarSource::Alpaca => {
+                let recent = start.is_none() && end.is_none() && limit > 0;
             // start 字符串先算好再构造 Params(timeframe 会被 move 进去)。
             let derived_start =
                 recent.then(|| bars_start_default(&timeframe, limit, chrono::Utc::now()));
@@ -100,20 +135,21 @@ pub async fn handle(
                     .await
                     .map_err(rpc_error("bars"))?
             };
-            Ok(RpcResponsePayload::Bars(
-                all.into_iter()
-                    .map(|(symbol, mut bars)| {
-                        // desc 拉回是"新→旧":截到 limit 根(单标的请求精确;
-                        // 多标的共享 limit 时近似)再翻回升序(协议按 time_ms
-                        // 升序约定,客户端 K 线依赖升序)。
-                        if recent {
-                            bars.truncate(limit as usize);
-                            bars.reverse();
-                        }
-                        (symbol, bars.into_iter().map(bar_from_rest).collect())
-                    })
-                    .collect(),
-            ))
+                Ok(RpcResponsePayload::Bars(
+                    all.into_iter()
+                        .map(|(symbol, mut bars)| {
+                            // desc 拉回是"新→旧":截到 limit 根(单标的请求精确;
+                            // 多标的共享 limit 时近似)再翻回升序(协议按 time_ms
+                            // 升序约定,客户端 K 线依赖升序)。
+                            if recent {
+                                bars.truncate(limit as usize);
+                                bars.reverse();
+                            }
+                            (symbol, bars.into_iter().map(bar_from_rest).collect())
+                        })
+                        .collect(),
+                ))
+            }
         }
 
         RpcRequestPayload::Snapshot { symbols } => {
@@ -220,6 +256,80 @@ pub async fn handle(
 
 fn rpc_error(what: &'static str) -> impl Fn(anyhow::Error) -> String {
     move |err| format!("{what}: {err:#}")
+}
+
+/// Finviz 的 K 线导出一次只针对一个标的。
+fn ensure_single_symbol(symbols: &[String], what: &'static str) -> Result<(), String> {
+    if symbols.len() != 1 {
+        return Err(format!("{what}: exactly one symbol required"));
+    }
+    Ok(())
+}
+
+/// Alpaca timeframe 字符串 → Finviz 导出周期。Finviz 没有 2/3/10 分钟
+/// 档,就近落 1/5/15;日/周/月一一对应;未知值回落日线(服务端对非法
+/// `p` 也按日线处理,双保险)。
+fn finviz_timeframe(timeframe: &str) -> anysdk::finviz_sdk::stock::Timeframe {
+    use anysdk::finviz_sdk::stock::Timeframe as F;
+    match timeframe {
+        "1Min" | "2Min" | "3Min" => F::Min1,
+        "5Min" | "10Min" => F::Min5,
+        "15Min" | "30Min" => F::Min15,
+        "1Hour" => F::Hour1,
+        "2Hour" => F::Hour2,
+        "4Hour" => F::Hour4,
+        "1Week" => F::Weekly,
+        "1Month" => F::Monthly,
+        _ => F::Daily,
+    }
+}
+
+/// Finviz 导出行 → 协议 Bar:`date` 单元格(`MM/DD/YYYY` 或
+/// `MM/DD/YYYY HH:MM AM/PM`,US-Eastern 墙钟)解析为毫秒时间戳;
+/// vwap/trade_count 导出不带,填 0。行序从旧到新,与协议升序约定一致。
+fn finviz_bar(bar: anysdk::finviz_sdk::stock::Bar) -> anyhow::Result<Bar> {
+    let (date, time) = bar.date.split_once(' ').unwrap_or((&bar.date, ""));
+    let time = normalize_ampm(time)?;
+    Ok(Bar {
+        time_ms: finviz_data::stock_bar_timestamp(date, &time)?,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+        volume: bar.volume,
+        vwap: 0.0,
+        trade_count: 0,
+    })
+}
+
+/// `HH:MM AM/PM`(或已 24 小时制)→ `HH:MM`(24 小时制);空时间回落
+/// `00:00`(日线只有日期)。
+fn normalize_ampm(time: &str) -> anyhow::Result<String> {
+    let trimmed = time.trim();
+    if trimmed.is_empty() {
+        return Ok("00:00".into());
+    }
+    let Some((clock, suffix)) = trimmed.rsplit_once(' ') else {
+        return Ok(trimmed.to_string());
+    };
+    let suffix = suffix.to_ascii_uppercase();
+    ensure!(
+        suffix == "AM" || suffix == "PM",
+        "unexpected time suffix {suffix:?}"
+    );
+    let (hour, minute) = clock
+        .split_once(':')
+        .with_context(|| format!("bad time {clock:?}"))?;
+    let mut hour: u32 = hour.parse().with_context(|| format!("bad hour {hour:?}"))?;
+    ensure!((1..=12).contains(&hour), "hour {hour} out of 12h range");
+    if suffix == "PM" && hour != 12 {
+        hour += 12;
+    }
+    if suffix == "AM" && hour == 12 {
+        hour = 0;
+    }
+    let minute: u32 = minute.parse().with_context(|| format!("bad minute {minute:?}"))?;
+    Ok(format!("{hour:02}:{minute:02}"))
 }
 
 fn bar_from_rest(bar: anysdk::alpaca_sdk::bars::Bar) -> Bar {
@@ -334,6 +444,106 @@ fn parse_timeframe_days(timeframe: &str) -> Option<i64> {
         return value.parse::<i64>().ok().map(|value| value * 365);
     }
     None
+}
+
+#[cfg(test)]
+mod finviz_bars_tests {
+    use super::*;
+
+    #[test]
+    fn finviz_timeframe_maps_by_nearest_available() {
+        use anysdk::finviz_sdk::stock::Timeframe as F;
+        assert_eq!(finviz_timeframe("1Min"), F::Min1);
+        // Finviz 没有 2/3 分钟档:落到 1 分钟。
+        assert_eq!(finviz_timeframe("2Min"), F::Min1);
+        assert_eq!(finviz_timeframe("3Min"), F::Min1);
+        assert_eq!(finviz_timeframe("5Min"), F::Min5);
+        // 10 分钟档也不存在:落到 5 分钟。
+        assert_eq!(finviz_timeframe("10Min"), F::Min5);
+        assert_eq!(finviz_timeframe("15Min"), F::Min15);
+        assert_eq!(finviz_timeframe("30Min"), F::Min15);
+        assert_eq!(finviz_timeframe("1Hour"), F::Hour1);
+        assert_eq!(finviz_timeframe("2Hour"), F::Hour2);
+        assert_eq!(finviz_timeframe("4Hour"), F::Hour4);
+        assert_eq!(finviz_timeframe("1Day"), F::Daily);
+        assert_eq!(finviz_timeframe("1Week"), F::Weekly);
+        assert_eq!(finviz_timeframe("1Month"), F::Monthly);
+        // 未知值回落日线(服务端对非法 p 也按日线处理)。
+        assert_eq!(finviz_timeframe("1Year"), F::Daily);
+        assert_eq!(finviz_timeframe("garbage"), F::Daily);
+    }
+
+    #[test]
+    fn normalize_ampm_handles_twelve_hour_clock() {
+        assert_eq!(normalize_ampm("").unwrap(), "00:00");
+        assert_eq!(normalize_ampm("09:30 AM").unwrap(), "09:30");
+        assert_eq!(normalize_ampm("12:00 AM").unwrap(), "00:00");
+        assert_eq!(normalize_ampm("12:30 PM").unwrap(), "12:30");
+        assert_eq!(normalize_ampm("01:05 PM").unwrap(), "13:05");
+        assert_eq!(normalize_ampm("11:59 PM").unwrap(), "23:59");
+        // 24 小时制原样透传(不常见,防御)。
+        assert_eq!(normalize_ampm("13:05").unwrap(), "13:05");
+        assert!(normalize_ampm("13:05 PM").is_err(), "13 点不能带 PM");
+        assert!(normalize_ampm("00:30 AM").is_err(), "12 小时制没有 0 点");
+        assert!(normalize_ampm("09:30 XX").is_err());
+    }
+
+    #[test]
+    fn finviz_bar_row_parses_eastern_dates() {
+        // 日线:只有日期,锚定当日零点(US-Eastern)。
+        let daily = finviz_bar(anysdk::finviz_sdk::stock::Bar {
+            date: "01/02/2026".into(),
+            open: 484.385,
+            high: 484.66,
+            low: 470.16,
+            close: 472.94,
+            volume: 25_571_568,
+        })
+        .unwrap();
+        // 2026-01-02 00:00 EST == 05:00 UTC(冬令时):1_767_330_000_000。
+        assert_eq!(daily.time_ms, 1_767_330_000_000);
+        assert_eq!(daily.open, 484.385);
+        assert_eq!(daily.close, 472.94);
+        assert_eq!(daily.volume, 25_571_568);
+        assert_eq!(daily.vwap, 0.0);
+        assert_eq!(daily.trade_count, 0);
+
+        // 分钟线:MM/DD/YYYY HH:MM AM/PM(美东墙钟)。
+        let intraday = finviz_bar(anysdk::finviz_sdk::stock::Bar {
+            date: "12/07/2026 04:00 AM".into(),
+            open: 451.12,
+            high: 451.8,
+            low: 450.94,
+            close: 451.8,
+            volume: 7309,
+        })
+        .unwrap();
+        // 2026-12-07 04:00 EST == 09:00 UTC:1_796_634_000_000。
+        assert_eq!(intraday.time_ms, 1_796_634_000_000);
+        assert_eq!(intraday.close, 451.8);
+
+        // 坏日期直接报错(不静默变 0)。
+        assert!(
+            finviz_bar(anysdk::finviz_sdk::stock::Bar {
+                date: "not-a-date".into(),
+                open: 1.0,
+                high: 1.0,
+                low: 1.0,
+                close: 1.0,
+                volume: 1,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn single_symbol_required_for_finviz() {
+        assert!(ensure_single_symbol(&["AAPL".to_string()], "finviz bars").is_ok());
+        assert!(ensure_single_symbol(&[], "finviz bars").is_err());
+        assert!(
+            ensure_single_symbol(&["AAPL".to_string(), "MSFT".to_string()], "finviz bars").is_err()
+        );
+    }
 }
 
 #[cfg(test)]

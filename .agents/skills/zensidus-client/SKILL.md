@@ -124,12 +124,13 @@ crates/client/src/
 ├── windows/main.rs      # 主窗口本体 + main/status_bar.rs(左:最新消息+历史 Popover;右:「服务器」label+连接色点,点击弹连接 Popover)
 │                        # + main/close_event.rs(X → 退出对话框:取消 / 不保存 / 保存)
 ├── windows/settings.rs  # 设置窗口(text_setting 助手)+ settings/ 六页
-│                        # (general/server/market_screener/small_clock/logs/
-│                        # about——about 显示客户端与服务器的构建版本)
+│                        # (general——语言/主题色/图表默认值(数据源+筛选器周期,
+│                        # settings.chart)/server——地址/代理/TLS/market_screener/
+│                        # small_clock/logs/about——about 显示客户端与服务器的构建版本)
 │                        # general/server/market_screener/small_clock/logs
 ├── windows/custom.rs    # 自定义 dock 窗口(多开,center-only)
 ├── windows/small_clock.rs # 小时钟(单例,PopUp;网络时间走 AppState 的 tokio runtime)
-├── windows/etf_linkcalc.rs # ETF 联价器(多开):symbols/开盘价/倍数/两偏移公式
+├── windows/etf_linkcalc.rs # ETF 联价器(多开,PopUp 窗口):symbols/开盘价/倍数/两偏移公式
 │                        # (break_price = index_level + index_offset + long_short_offset)+
 │                        # 测试 + 窗口本体(三行三列对齐:指数行、ETF 行、`×倍数|方向`+对应
 │                        # ETF Bid/Ask 的**两个破点价位**;配色与 QuotePanel 统一
@@ -412,7 +413,15 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
 - **嵌入可滚动列表的自绘元素关掉滚轮消费**(`Kline::wheel_zoom(false)`):
   滚轮必须让位给列表滚动;列表本身要 `track_scroll(&handle)` + `flex_1().min_h_0()`
   才会响应滚轮并限制视口高度
-- **股票筛选器 Chart 视图**(panels/screener/stock.rs):`v_virtual_list`
+- **Chart 历史数据源(2026-12 起)**:`BarSource{Alpaca,Finviz}` 在协议
+  `Bars.source`(`#[serde(default)]` 兼容旧帧),唯一编辑入口在**设置窗口
+  通用页**(`settings.chart.bar_source` + `settings.chart.screener_timeframe`,
+  `ChartTimeframe` 经 `as_str`/`parse` serde 适配)。Chart 面板 `new` 读设置
+  并 `observe_global_in` 在设置变更时 `set_bar_source` + 重拉历史(面板自身
+  只持久化 symbol/timeframe);筛选器 Chart 视图同观察者把设置 diff 到
+  `chart_source`/`chart_timeframe` 字段并清空图卡重建(其 Chart 段不再内嵌
+  周期下拉)。服务端按 source 分发:Finviz 走 `finviz.stock_bars`(单标的、
+  无进度帧、timeframe 就近映射 2/3→1、10→5、30→15 分钟、date 美东墙钟→ms)。
   纵向列表(外包 Div 挂 `vertical_scrollbar`),每项 260px 的 `KlineCard`
   (widgets/kline/card.rs:ticker 名 + Kline/Spinner);回调只收到可见范围——渲染
   按需,拉取也按需(`defer_in` 出帧后 `ensure_charts`:懒建

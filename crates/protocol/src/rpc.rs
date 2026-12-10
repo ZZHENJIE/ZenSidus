@@ -10,17 +10,30 @@ use crate::{QuoteData, TradeData};
 
 /// RPC 请求载荷(client → server)。同一连接上以 [`crate::Frame::RpcRequest`]
 /// 的 `id` 关联响应;`bars` 期间另有 [`crate::Frame::RestProgress`] 进度帧。
+/// 历史 bars 的数据源(`Bars` RPC 的 `source` 字段)。`#[serde(default)]`
+/// 兼容旧帧(缺字段 = Alpaca)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarSource {
+    #[default]
+    Alpaca,
+    Finviz,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RpcRequestPayload {
     /// 个股新闻(最新在前)。
     News { symbols: Vec<String>, limit: u32 },
-    /// 历史bars(multi-symbol;`timeframe` 形如 `1Day`/`5Min`)。
+    /// 历史bars(multi-symbol;`timeframe` 形如 `1Day`/`5Min`);`source`
+    /// 选数据源(缺省 = Alpaca,兼容旧帧)。
     Bars {
         symbols: Vec<String>,
         timeframe: String,
         start: Option<String>,
         end: Option<String>,
         limit: u32,
+        #[serde(default)]
+        source: BarSource,
     },
     /// 快照(latest trade/quote + minute/daily/prev-daily bar)。
     Snapshot { symbols: Vec<String> },
