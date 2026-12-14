@@ -107,7 +107,9 @@ impl Panel for StockScreenerPanel {
 
             let settings = &cx.global::<AppState>().settings.chart;
             let source = settings.bar_source;
-            let timeframe = settings.screener_timeframe.0;
+            // Finviz 源下 Alpaca 独有档就近落档(2/3→1、10→5、30→15 分钟),
+            // 与 Chart 面板的策略一致。
+            let timeframe = settings.screener_timeframe.0.effective(source);
             if this.chart_source != source || this.chart_timeframe != timeframe {
                 this.chart_source = source;
                 this.chart_timeframe = timeframe;
@@ -135,7 +137,13 @@ impl Panel for StockScreenerPanel {
             picker,
             table,
             view_mode: ViewMode::Table,
-            chart_timeframe: cx.global::<AppState>().settings.chart.screener_timeframe.0,
+            chart_timeframe: cx
+                .global::<AppState>()
+                .settings
+                .chart
+                .screener_timeframe
+                .0
+                .effective(cx.global::<AppState>().settings.chart.bar_source),
             chart_source: cx.global::<AppState>().settings.chart.bar_source,
             charts: BTreeMap::new(),
             chart_scroll: VirtualListScrollHandle::new(),

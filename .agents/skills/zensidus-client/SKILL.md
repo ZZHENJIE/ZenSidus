@@ -421,7 +421,15 @@ overlay 插件;**裸视图根会在点击时 `expect(ROOT_MISSING)` 直接杀死
   只持久化 symbol/timeframe);筛选器 Chart 视图同观察者把设置 diff 到
   `chart_source`/`chart_timeframe` 字段并清空图卡重建(其 Chart 段不再内嵌
   周期下拉)。服务端按 source 分发:Finviz 走 `finviz.stock_bars`(单标的、
-  无进度帧、timeframe 就近映射 2/3→1、10→5、30→15 分钟、date 美东墙钟→ms)。
+  无进度帧、date 美东墙钟→ms,实测 Finviz 会输出非法 12h 制 `13:00 PM`,
+  服务端 `normalize_ampm` 已兼容)。
+  **周期档与数据源绑定**:`Timeframe::available(source)` — Alpaca 全 13 档,
+  Finviz 只列原生 9 档(1/5/15 分、1/2/4 时、日/周/月;实测 `p=i2/i3/i10/i30`
+  会被 Finviz 静默回落,展示层不提供);`Timeframe::effective(source)` 在
+  Alpaca 独有档上按分钟宽度就近落档(2/3→1、10→5、30→15,与服务端
+  `finviz_timeframe` 映射一致),数据源切换时 Chart 面板/筛选器图卡都用它
+  归一当前周期再重拉。`timeframe_menu(current, items, on_pick, menu)` 的
+  `items` 参数即 `Timeframe::available(source)`。
   纵向列表(外包 Div 挂 `vertical_scrollbar`),每项 260px 的 `KlineCard`
   (widgets/kline/card.rs:ticker 名 + Kline/Spinner);回调只收到可见范围——渲染
   按需,拉取也按需(`defer_in` 出帧后 `ensure_charts`:懒建

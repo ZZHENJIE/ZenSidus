@@ -303,7 +303,8 @@ fn finviz_bar(bar: anysdk::finviz_sdk::stock::Bar) -> anyhow::Result<Bar> {
 }
 
 /// `HH:MM AM/PM`(或已 24 小时制)→ `HH:MM`(24 小时制);空时间回落
-/// `00:00`(日线只有日期)。
+/// `00:00`(日线只有日期)。实测 Finviz 会把下午 1 点写成 `13:00 PM`
+/// (非法 12h 制,与 `01:00 PM` 混用),13:00–13:59 PM 按 13 点放行。
 fn normalize_ampm(time: &str) -> anyhow::Result<String> {
     let trimmed = time.trim();
     if trimmed.is_empty() {
@@ -321,11 +322,14 @@ fn normalize_ampm(time: &str) -> anyhow::Result<String> {
         .split_once(':')
         .with_context(|| format!("bad time {clock:?}"))?;
     let mut hour: u32 = hour.parse().with_context(|| format!("bad hour {hour:?}"))?;
-    ensure!((1..=12).contains(&hour), "hour {hour} out of 12h range");
-    if suffix == "PM" && hour != 12 {
+    ensure!(hour <= 23, "hour {hour} out of range");
+    ensure!(hour != 0 || suffix == "AM", "00:xx cannot carry PM");
+    // 合法 12h 制:12 PM → 12、12 AM → 0、其余 PM +12;Finviz 的 `13:xx PM`
+    // 已是 24 小时值,原样放行。
+    if hour != 12 && suffix == "PM" && hour < 13 {
         hour += 12;
     }
-    if suffix == "AM" && hour == 12 {
+    if hour == 12 && suffix == "AM" {
         hour = 0;
     }
     let minute: u32 = minute.parse().with_context(|| format!("bad minute {minute:?}"))?;
@@ -483,8 +487,17 @@ mod finviz_bars_tests {
         assert_eq!(normalize_ampm("11:59 PM").unwrap(), "23:59");
         // 24 小时制原样透传(不常见,防御)。
         assert_eq!(normalize_ampm("13:05").unwrap(), "13:05");
-        assert!(normalize_ampm("13:05 PM").is_err(), "13 点不能带 PM");
-        assert!(normalize_ampm("00:30 AM").is_err(), "12 小时制没有 0 点");
+        // 实测 Finviz h2/h4 导出会把下午 1 点写成非法的 `13:00 PM`:
+        // 已是 24 小时值的 13–23 点带 PM 时原样放行。
+        assert_eq!(normalize_ampm("13:00 PM").unwrap(), "13:00");
+        assert_eq!(normalize_ampm("13:55 PM").unwrap(), "13:55");
+        assert_eq!(normalize_ampm("23:00 PM").unwrap(), "23:00");
+        assert_eq!(
+            normalize_ampm("00:30 AM").unwrap(),
+            "00:30",
+            "24 小时制的午夜带 AM 放行"
+        );
+        assert!(normalize_ampm("00:30 PM").is_err(), "午夜不能带 PM");
         assert!(normalize_ampm("09:30 XX").is_err());
     }
 

@@ -70,13 +70,20 @@ impl Panel for ChartPanel {
 
         // Follow settings changes: a language switch retranslates the title;
         // a data-source edit reloads every open chart's history from the new
-        // upstream.
+        // upstream, falling back to the nearest native timeframe when the
+        // current one is not native to the new source (2/3→1、10→5、30→15
+        // 分钟;面板实例的周期持久化随之更新)。
         cx.observe_global_in::<AppState>(window, |this, _, cx| {
             let source = cx.global::<AppState>().settings.chart.bar_source;
-            let changed = this
-                .kline
-                .update(cx, |state, _| state.set_bar_source(source));
-            if changed {
+            let current = this.kline.read(cx).timeframe();
+            let effective = current.effective(source);
+            let (source_changed, timeframe_changed) = this.kline.update(cx, |state, _| {
+                (
+                    state.set_bar_source(source),
+                    state.set_timeframe(effective),
+                )
+            });
+            if source_changed || timeframe_changed {
                 Self::refresh(this.kline.downgrade(), cx);
             }
             cx.notify();
@@ -314,6 +321,8 @@ impl gpui_kit::component::dock::Panel for ChartPanel {
 
         let weak = cx.weak_entity();
         let current = self.kline.read(cx).timeframe();
+        // 周期档跟随数据源:Alpaca 全 13 档,Finviz 只列原生 9 档。
+        let items = Timeframe::available(self.kline.read(cx).bar_source());
         let handle = window.window_handle();
 
         let trigger = Button::new("chart-timeframe")
@@ -324,6 +333,7 @@ impl gpui_kit::component::dock::Panel for ChartPanel {
             .dropdown_menu(move |menu, _window, _cx| {
                 crate::widgets::kline::timeframe_menu(
                     current,
+                    items,
                     {
                         let weak = weak.clone();
                         move |timeframe, cx| {

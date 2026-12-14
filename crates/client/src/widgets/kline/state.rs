@@ -52,6 +52,46 @@ impl Timeframe {
         Timeframe::OneMonth,
     ];
 
+    /// Finviz 股票导出实际存在的周期档(`p=` 参数):1/5/15 分钟、1/2/4
+    /// 小时、日/周/月——9 档。Finviz 没有 2/3/10/30 分钟档(实测 `p=i2`
+    /// 等会静默回落,展示层直接不提供)。与 `server::rpc::finviz_timeframe`
+    /// 的就近映射一一对应。
+    const FINVIZ_NATIVE: [Timeframe; 9] = [
+        Timeframe::OneMin,
+        Timeframe::FiveMin,
+        Timeframe::FifteenMin,
+        Timeframe::OneHour,
+        Timeframe::TwoHour,
+        Timeframe::FourHour,
+        Timeframe::OneDay,
+        Timeframe::OneWeek,
+        Timeframe::OneMonth,
+    ];
+
+    /// 该数据源下拉可选的周期档:Alpaca REST 覆盖全部 13 档,Finviz 只
+    /// 提供原生 9 档(不在列表的档服务端会就近映射到别的档,展示层不提供)。
+    pub fn available(source: BarSource) -> &'static [Timeframe] {
+        match source {
+            BarSource::Alpaca => &Self::ALL,
+            BarSource::Finviz => &Self::FINVIZ_NATIVE,
+        }
+    }
+
+    /// 当前周期在 `source` 下的生效档:原生档原样;Alpaca 独有的档
+    /// (2/3/10/30 分钟)切到 Finviz 时按分钟宽度就近落档——2/3→1、
+    /// 10→5、30→15,与服务端 `finviz_timeframe` 的映射一致。
+    pub fn effective(self, source: BarSource) -> Timeframe {
+        match source {
+            BarSource::Alpaca => self,
+            BarSource::Finviz => match self {
+                Timeframe::TwoMin | Timeframe::ThreeMin => Timeframe::OneMin,
+                Timeframe::TenMin => Timeframe::FiveMin,
+                Timeframe::ThirtyMin => Timeframe::FifteenMin,
+                native => native,
+            },
+        }
+    }
+
     /// 从 Alpaca timeframe 字符串解析(持久化 info 的 `timeframe` 字段)。
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|tf| tf.as_str() == value)

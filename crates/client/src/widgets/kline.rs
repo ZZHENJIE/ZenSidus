@@ -82,9 +82,11 @@ pub fn timeframe_item_label(timeframe: Timeframe) -> SharedString {
 }
 
 /// 周期选择菜单:扁平列表,每项 = 数值 + 单位词,单位切换处插分隔线;
-/// 选中项打勾。`on_pick` 在选中时回调。
+/// 选中项打勾。`items` 是该数据源可选的档(`Timeframe::available`,Alpaca
+/// 全 13 档 / Finviz 9 档),`on_pick` 在选中时回调。
 pub fn timeframe_menu(
     current: Timeframe,
+    items: &[Timeframe],
     on_pick: impl Fn(Timeframe, &mut App) + Clone + 'static,
     menu: PopupMenu,
 ) -> PopupMenu {
@@ -101,7 +103,7 @@ pub fn timeframe_menu(
 
     let mut menu = menu;
     let mut last_unit: Option<&'static str> = None;
-    for timeframe in Timeframe::ALL {
+    for timeframe in items.iter().copied() {
         let key = unit_key(timeframe);
         if last_unit.is_some_and(|unit| unit != key) {
             menu = menu.separator();
