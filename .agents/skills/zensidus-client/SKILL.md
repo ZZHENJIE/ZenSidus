@@ -130,10 +130,13 @@ crates/client/src/
 │                        # general/server/market_screener/small_clock/logs
 ├── windows/custom.rs    # 自定义 dock 窗口(多开,center-only)
 ├── windows/small_clock.rs # 小时钟(单例,PopUp;网络时间走 AppState 的 tokio runtime)
-├── windows/etf_linkcalc.rs # ETF 联价器(多开,PopUp 窗口):symbols/开盘价/倍数/两偏移公式
-│                        # (break_price = index_level + index_offset + long_short_offset)+
-│                        # 测试 + 窗口本体(三行三列对齐:指数行、ETF 行、`×倍数|方向`+对应
-│                        # ETF Bid/Ask 的**两个破点价位**;配色与 QuotePanel 统一
+├── windows/etf_linkcalc.rs # ETF 联价器(多开,PopUp 窗口):ETF symbol/开盘价/倍数/两侧偏移公式
+│                        # (break_price(侧) = index_level(etf_侧报价) + 该侧偏移 bid_offset/ask_offset,
+│                        # 2026-12-19 起偏移按侧划分,取代旧 index_offset/long_short_offset——
+│                        # 旧缓存字段被忽略不迁移;index_level 由 ETF 涨幅÷倍数反推,
+│                        # **指数实时报价不订阅、不展示**,
+│                        # 2026-12-19 起只订 ETF)+ 测试 + 窗口本体(两行两列对齐:ETF 行、
+│                        # `×倍数|方向`+对应 ETF Bid/Ask 的**两个破点价位**;配色与 QuotePanel 统一
 │                        # Bid=chart_bullish / Ask=chart_bearish;**纯 Quote 订阅**
 │                        # `quotes: true, trades: false`,不拉 snapshot、不消费 DailyBar;
 │                        # **开盘价完全手动设置**,正数即参与计算无日期门;换标的清空对应

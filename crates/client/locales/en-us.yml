@@ -210,7 +210,6 @@ app:
   etf_linkcalc:
     params: Parameters…
     params_title: Link parameters
-    index_symbol: Index symbol
     etf_symbol: ETF symbol
     multiple: ETF leverage
     direction: ETF direction
@@ -219,9 +218,9 @@ app:
     index_open: Index open
     etf_open: ETF open
     opens_desc: Opening prices used by the calculation — set manually.
-    index_offset: Index offset
-    long_short_offset: Long/short offset
-    offsets_desc: Both may be negative — both offsets are added to the computed index level.
+    bid_offset: Bid offset
+    ask_offset: Ask offset
+    offsets_desc: Offsets may be negative — the Bid offset shifts the break price derived from the Bid quote, the Ask offset the one derived from the Ask quote.
 
   # ── 窗口文案:小时钟 ──────────────────────────────────────────────────
   small_clock:

@@ -17,6 +17,11 @@ pub struct Config {
     /// 任何有真实监听地址/公网转发(README 部署形态)的配置里打开。
     #[serde(default)]
     pub dev_skip_totp: bool,
+    /// 会话令牌有效期(秒):认证成功后下发、断线重连免输动态码的令牌,
+    /// 在这个窗口内有效;超时(或被轮换、服务端重启)后回到 TOTP 动态码。
+    /// 默认 1800(30 分钟)。设 0 表示令牌不可用于重连(每次首连后即失效)。
+    #[serde(default = "default_session_token_ttl_secs")]
+    pub session_token_ttl_secs: u64,
     /// tracing 过滤级别(默认 `info`)。
     #[serde(default = "default_log_level")]
     pub log_level: String,
@@ -57,6 +62,10 @@ pub struct ProxyConfig {
 
 fn default_log_level() -> String {
     "info".to_string()
+}
+
+fn default_session_token_ttl_secs() -> u64 {
+    30 * 60
 }
 
 impl Config {

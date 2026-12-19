@@ -1,8 +1,11 @@
 //! ETF link calculator. An ETF and its index are linked by the day's
 //! opening prices (the anchor pair the move is measured from), the ETF's
-//! leverage multiple, its direction and two offsets. The window shows both
-//! symbols' live top-of-book quotes from the shared Alpaca stream, and the
-//! implied index *break* prices for the live ETF bid and ask quotes. The link
+//! leverage multiple, its direction and two per-side offsets (Bid/Ask).
+//! The window shows the
+//! ETF's live top-of-book quotes from the shared Alpaca stream, and the
+//! implied index *break* prices for the live ETF bid and ask quotes — the
+//! index itself is **not** subscribed: its level is derived from the ETF's
+//! move ([`LinkParams::index_level`]), so no index quote is needed. The link
 //! parameters are edited in a dialog ([`params_dialog`]) opened from the
 //! title bar; they are persisted per window instance.
 
@@ -29,16 +32,15 @@ use crate::{
     windows::{AppWindow, WindowType, hook_should_close},
 };
 
-/// The ETF ↔ index link, edited in the parameters dialog: the two symbols,
+/// The ETF ↔ index link, edited in the parameters dialog: the ETF symbol,
 /// the day's opening prices (the anchor pair), the ETF's leverage multiple,
-/// its direction and two offsets. Both offsets are fixed corrections (any
-/// sign) added to the implied index level.
+/// its direction and two offsets. The Bid offset is a fixed correction (any
+/// sign) added to the break price computed from the ETF's Bid quote; the Ask
+/// offset works the same on the Ask side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkParams {
-    /// Index symbol (an index proxy ETF such as `SPY` works): the top row.
-    pub index_symbol: String,
-    /// The leveraged/inverse ETF: the second row and the break prices.
+    /// The leveraged/inverse ETF: the live quote row and the break prices.
     pub etf_symbol: String,
     /// The ETF's opening price today. Old caches stored this as `etf_base`.
     #[serde(alias = "etf_base")]
@@ -51,26 +53,26 @@ pub struct LinkParams {
     pub multiple: u8,
     /// `true` for an inverse ETF (做空): it rises as the index falls.
     pub is_short: bool,
-    /// Fixed correction on top of the computed index level (old alias
-    /// `offset`).
-    #[serde(alias = "offset")]
-    pub index_offset: f64,
-    /// Extra correction on top of the implied index level, added alongside
-    /// `index_offset`.
-    pub long_short_offset: f64,
+    /// Fixed correction on top of the break price derived from the ETF's
+    /// **Bid** quote. (The per-side successor of the old side-agnostic
+    /// `index_offset`/`long_short_offset`, which old caches may still
+    /// carry — those are ignored.)
+    pub bid_offset: f64,
+    /// Fixed correction on top of the break price derived from the ETF's
+    /// **Ask** quote.
+    pub ask_offset: f64,
 }
 
 impl Default for LinkParams {
     fn default() -> Self {
         Self {
-            index_symbol: String::new(),
             etf_symbol: String::new(),
             etf_open: 0.0,
             index_open: 0.0,
             multiple: 1,
             is_short: false,
-            index_offset: 0.0,
-            long_short_offset: 0.0,
+            bid_offset: 0.0,
+            ask_offset: 0.0,
         }
     }
 }
@@ -103,10 +105,11 @@ impl LinkParams {
         positive(self.index_open * (1.0 + change / self.factor()))
     }
 
-    /// Index break price implied by an ETF quote at `etf_price`:
-    /// implied level + index offset + long/short offset.
-    pub fn break_price(&self, etf_price: f64) -> Option<f64> {
-        positive(self.index_level(etf_price)? + self.index_offset + self.long_short_offset)
+    /// Break price implied by an ETF quote at `etf_price`, plus the side's
+    /// offset: callers pass the Bid offset for a break derived from the
+    /// ETF's Bid quote and the Ask offset for one derived from its Ask.
+    pub fn break_price(&self, etf_price: f64, offset: f64) -> Option<f64> {
+        positive(self.index_level(etf_price)? + offset)
     }
 }
 
@@ -127,9 +130,8 @@ pub struct ETFLinkCalcWindow {
     id: u32,
     params: LinkParams,
     /// Live top-of-book quotes; `None` per side while no quote has arrived
-    /// (a one-sided quote is legal, e.g. at the opening auction).
-    index_bid: Option<f64>,
-    index_ask: Option<f64>,
+    /// (a one-sided quote is legal, e.g. at the opening auction). Only the
+    /// ETF is subscribed — the implied index level is derived, not quoted.
     etf_bid: Option<f64>,
     etf_ask: Option<f64>,
     /// The window's stream subscription (wish, filter, pump, lifecycle).
@@ -172,8 +174,6 @@ impl AppWindow for ETFLinkCalcWindow {
         let mut this = Self {
             id: window_type.instance_id().unwrap_or(0),
             params: cache.params,
-            index_bid: None,
-            index_ask: None,
             etf_bid: None,
             etf_ask: None,
             stream: StreamHandle::new(cx),
@@ -246,8 +246,7 @@ impl AppWindow for ETFLinkCalcWindow {
             .justify_center()
             .p_4()
             .gap_3()
-            .child(self.render_quote_row(true, cx))
-            .child(self.render_quote_row(false, cx))
+            .child(self.render_etf_row(cx))
             .child(self.render_breaks(cx))
     }
 }
@@ -259,19 +258,7 @@ impl ETFLinkCalcWindow {
     /// through [`AppWindow::close`], so cache-until-close would lose them —
     /// the same reason dock layouts persist on every layout change.
     fn apply_params(&mut self, params: LinkParams, cx: &mut Context<Self>) {
-        if !self
-            .params
-            .index_symbol
-            .eq_ignore_ascii_case(&params.index_symbol)
-        {
-            self.index_bid = None;
-            self.index_ask = None;
-        }
-        if !self
-            .params
-            .etf_symbol
-            .eq_ignore_ascii_case(&params.etf_symbol)
-        {
+        if !self.params.etf_symbol.eq_ignore_ascii_case(&params.etf_symbol) {
             self.etf_bid = None;
             self.etf_ask = None;
         }
@@ -290,11 +277,12 @@ impl ETFLinkCalcWindow {
         .unwrap_or(serde_json::Value::Null)
     }
 
-    /// Publish this window's two symbols (with quotes) to the hub. Symbols
-    /// are normalized so the pump matches stream messages exactly; with
-    /// either unset there is nothing to subscribe.
+    /// Publish this window's ETF symbol (with quotes) to the hub. Symbols
+    /// are normalized so the pump matches stream messages exactly; with the
+    /// ETF unset there is nothing to subscribe. The index is deliberately
+    /// not subscribed — its level is derived from the ETF's move.
     fn sync_subscription(&mut self, cx: &mut Context<Self>) {
-        let symbols: BTreeSet<String> = [&self.params.index_symbol, &self.params.etf_symbol]
+        let symbols: BTreeSet<String> = [&self.params.etf_symbol]
             .into_iter()
             .filter(|symbol| !symbol.is_empty())
             .map(|symbol| symbol.to_ascii_uppercase())
@@ -313,53 +301,34 @@ impl ETFLinkCalcWindow {
         let StockMessage::Quote(quote) = message else {
             return;
         };
-        let (bid, ask) = (positive(quote.bid_price), positive(quote.ask_price));
-        let applied = if quote.symbol.eq_ignore_ascii_case(&self.params.index_symbol) {
-            self.index_bid = bid;
-            self.index_ask = ask;
-            true
-        } else if quote.symbol.eq_ignore_ascii_case(&self.params.etf_symbol) {
-            self.etf_bid = bid;
-            self.etf_ask = ask;
-            true
-        } else {
-            false
-        };
-        if applied {
-            cx.notify();
+        if !quote.symbol.eq_ignore_ascii_case(&self.params.etf_symbol) {
+            return;
         }
+        self.etf_bid = positive(quote.bid_price);
+        self.etf_ask = positive(quote.ask_price);
+        cx.notify();
     }
 
     /// Clear the quotes: with the stream down the last values are stale,
     /// and a trading tool must not show stale prices. (The pump follows the
     /// status in the data layer's handle.)
     fn drop_quotes(&mut self, cx: &mut Context<Self>) {
-        self.index_bid = None;
-        self.index_ask = None;
         self.etf_bid = None;
         self.etf_ask = None;
         cx.notify();
     }
 
-    /// The break price an ETF quote level implies. 有值就算——开盘价正数即
-    /// 参与计算(weekends / 盘前用上一交易日的开盘也可),非正数/无报价自然
-    /// 落回破折号。
-    fn break_price(&self, etf_price: Option<f64>) -> Option<f64> {
-        etf_price.and_then(|price| self.params.break_price(price))
+    /// The break price an ETF quote level implies, with the side's own
+    /// offset added. 有值就算——开盘价正数即参与计算(weekends / 盘前用
+    /// 上一交易日的开盘也可),非正数/无报价自然落回破折号。
+    fn break_price(&self, etf_price: Option<f64>, offset: f64) -> Option<f64> {
+        etf_price.and_then(|price| self.params.break_price(price, offset))
     }
 
-    /// One symbol row: the symbol pill followed by its live bid and ask.
-    fn render_quote_row(&self, index: bool, cx: &Context<Self>) -> impl IntoElement {
+    /// The ETF row: the symbol pill followed by its live bid and ask.
+    fn render_etf_row(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (symbol, bid, ask) = if index {
-            (
-                self.params.index_symbol.as_str(),
-                self.index_bid,
-                self.index_ask,
-            )
-        } else {
-            (self.params.etf_symbol.as_str(), self.etf_bid, self.etf_ask)
-        };
+        let symbol = self.params.etf_symbol.as_str();
         h_flex()
             .items_center()
             .gap_2()
@@ -369,20 +338,22 @@ impl ETFLinkCalcWindow {
                 theme.secondary_foreground,
             ))
             // Bid/ask follow the order-book side colors (matching QuotePanel).
-            .child(price_pill(bid, theme.chart_bullish, cx))
-            .child(price_pill(ask, theme.chart_bearish, cx))
+            .child(price_pill(self.etf_bid, theme.chart_bullish, cx))
+            .child(price_pill(self.etf_ask, theme.chart_bearish, cx))
     }
 
     /// The break-price row: the leverage chip and the direction chip share the
-    /// first column (aligned with the symbol pills above), followed by the
-    /// implied index break prices for the ETF's live bid and ask quotes,
+    /// first column (aligned with the symbol pill above), followed by the
+    /// implied index break prices for the ETF's live bid and ask quotes —
+    /// each with its own side offset (`bid_offset` on the bid-derived one,
+    /// `ask_offset` on the ask-derived one) —
     /// aligned directly under the bid and ask columns. On a short ETF the
     /// higher quote maps to the lower index, so the pair reads descending —
     /// column alignment wins over ladder aesthetics.
     fn render_breaks(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let bid_break = self.break_price(self.etf_bid);
-        let ask_break = self.break_price(self.etf_ask);
+        let bid_break = self.break_price(self.etf_bid, self.params.bid_offset);
+        let ask_break = self.break_price(self.etf_ask, self.params.ask_offset);
         let direction = if self.params.is_short {
             tr!("app.etf_linkcalc.short")
         } else {
@@ -519,41 +490,24 @@ mod tests {
     }
 
     #[test]
-    fn offsets_shift_break_price_for_long() {
-        // 做多:level + index offset + long/short offset。
-        let p = LinkParams {
-            index_offset: 5.0,
-            long_short_offset: 10.0,
-            ..params(3, false)
-        };
-        assert!(close(p.break_price(12.36).unwrap(), 4560.0));
-    }
-
-    #[test]
-    fn offsets_shift_break_price_for_short() {
-        // 做空:level + index offset + long/short offset。
-        let p = LinkParams {
-            index_offset: 5.0,
-            long_short_offset: 10.0,
-            ..params(2, true)
-        };
-        assert!(close(p.break_price(12.24).unwrap(), 4470.0));
+    fn offsets_shift_break_price_per_side() {
+        // 做多:level + 侧偏移(Bid/Ask 各自,由调用方传入)。
+        let p = params(3, false);
+        // level(12.36) = 4545;同一报价配不同侧偏移各得各的破点。
+        assert!(close(p.break_price(12.36, 5.0).unwrap(), 4550.0));
+        assert!(close(p.break_price(12.36, 10.0).unwrap(), 4555.0));
+        // 做空同理:level(12.24) = 4455。
+        let p = params(2, true);
+        assert!(close(p.break_price(12.24, 5.0).unwrap(), 4460.0));
     }
 
     #[test]
     fn negative_offsets_derive_nothing_past_zero() {
-        let p = LinkParams {
-            index_offset: -5000.0,
-            ..params(3, false)
-        };
-        assert!(p.break_price(12.36).is_none());
-        // Negative offsets may push the whole level under zero.
-        let p = LinkParams {
-            index_offset: 5.0 - 4545.0, // level lands at 5
-            long_short_offset: -10.0,
-            ..params(3, false)
-        };
-        assert!(p.break_price(12.36).is_none());
+        let p = params(3, false);
+        assert!(p.break_price(12.36, -5000.0).is_none());
+        // Negative offsets may push the whole level under zero: level 4545
+        // lands at 5, then a further -10 sends it below.
+        assert!(p.break_price(12.36, 5.0 - 4545.0 - 10.0).is_none());
     }
 
     #[test]
@@ -561,33 +515,37 @@ mod tests {
         let mut p = params(1, false);
         p.etf_open = 0.0;
         assert!(!p.is_valid());
-        assert!(p.break_price(12.0).is_none());
+        assert!(p.break_price(12.0, 0.0).is_none());
         // Zero is "no quote yet", not a price.
-        assert!(p.break_price(0.0).is_none());
+        assert!(p.break_price(0.0, 0.0).is_none());
     }
 
     #[test]
     fn cache_tolerates_missing_fields_and_old_names() {
-        // An old cache (base prices, one offset, an ETF price input that no
-        // longer exists) loads through the aliases.
+        // An old cache (base prices, side-agnostic offsets, an ETF price
+        // input that no longer exists, the removed `index_symbol`) loads
+        // through the aliases; unknown/removed fields are ignored — the old
+        // offsets do NOT seed the new per-side ones.
         let cache: Cache = serde_json::from_value(serde_json::json!({
             "params": {
+                "index_symbol": "SPY",
                 "etf_base": 8.55,
                 "index_base": 755.5,
                 "multiple": 1,
                 "is_short": true,
-                "offset": 1.2
+                "offset": 1.2,
+                "index_offset": 1.2,
+                "long_short_offset": 3.0
             },
             "etf_price": 8.56
         }))
         .unwrap();
         assert_eq!(cache.params.etf_open, 8.55);
         assert_eq!(cache.params.index_open, 755.5);
-        assert_eq!(cache.params.index_offset, 1.2);
         assert_eq!(cache.params.multiple, 1);
         assert!(cache.params.is_short);
-        assert_eq!(cache.params.long_short_offset, 0.0);
-        assert!(cache.params.index_symbol.is_empty());
+        assert_eq!(cache.params.bid_offset, 0.0);
+        assert_eq!(cache.params.ask_offset, 0.0);
 
         let blank: Cache = serde_json::from_value(serde_json::Value::Null).unwrap_or_default();
         assert_eq!(blank.params, LinkParams::default());

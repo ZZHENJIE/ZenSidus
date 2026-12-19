@@ -15,7 +15,8 @@ crates/server/src/
 ├── main.rs       # 入口:argv[1] / SERVER_CONFIG env / server.toml → Config::load →
 │                 # tracing(env-filter)→ 上游连接(connect_with_retry 直到成功)
 │                 # → 常驻任务 → TCP listener 循环
-├── config.rs     # server.toml 反序列化(listen/totp_secret/log_level/alpaca/finviz/
+├── config.rs     # server.toml 反序列化(listen/totp_secret/dev_skip_totp/
+│                 # session_token_ttl_secs/log_level/alpaca/finviz/
 │                 # deepseek/proxy);真实文件 gitignored,样例 server.toml.example
 ├── state.rs      # AppState:client_id 分配 / apply_diff(HubDiff → 上游订阅命令)/
 │                 # fan_out(纯路由:Quote/Trade/Bar 按 hub 订阅表只发给订阅了

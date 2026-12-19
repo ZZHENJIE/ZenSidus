@@ -210,7 +210,6 @@ app:
   etf_linkcalc:
     params: 参数…
     params_title: 关联参数
-    index_symbol: 指数 Symbol
     etf_symbol: ETF Symbol
     multiple: ETF 倍数
     direction: ETF 方向
@@ -219,9 +218,9 @@ app:
     index_open: 指数开盘价
     etf_open: ETF 开盘价
     opens_desc: 计算所用开盘价，由用户手动设置
-    index_offset: 指数偏移值
-    long_short_offset: 多空偏移值
-    offsets_desc: 偏移均可为负:指数偏移与多空偏移共同叠加到算出的指数价上
+    bid_offset: Bid 偏移量
+    ask_offset: Ask 偏移量
+    offsets_desc: 偏移均可为负：Bid 偏移加在由 Bid 算出的破点价上，Ask 偏移加在由 Ask 算出的破点价上
 
   # ── 窗口文案:小时钟 ──────────────────────────────────────────────────
   small_clock:

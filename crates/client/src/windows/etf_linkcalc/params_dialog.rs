@@ -1,6 +1,7 @@
-//! The link-parameters form for [`super::ETFLinkCalcWindow`]: both symbols,
-//! the leverage multiple, the direction, the day's opening prices and the
-//! two offsets. Input entities are created before `open_dialog` (the
+//! The link-parameters form for [`super::ETFLinkCalcWindow`]: the ETF
+//! symbol, the leverage multiple, the direction, the day's opening prices
+//! and the two per-side offsets (Bid / Ask). Input entities are created
+//! before `open_dialog` (the
 //! builder re-runs on every update); Enter in any field commits, same as
 //! the footer button.
 
@@ -37,9 +38,8 @@ pub(super) fn open_params_dialog(
     on_confirm: impl Fn(LinkParams, &mut App) + 'static,
 ) {
     let zero = || "0".to_string();
-    // Symbol fields seed the current value; the example symbols show in
-    // their placeholders while empty.
-    let index_symbol = cx.new(|cx| symbol_input(window, cx, &current.index_symbol, "SPY"));
+    // The symbol field seeds the current value; the example symbol shows in
+    // the placeholder while empty.
     let etf_symbol = cx.new(|cx| symbol_input(window, cx, &current.etf_symbol, "SPDN"));
     let multiple = cx.new(|cx| {
         number_input(
@@ -55,11 +55,10 @@ pub(super) fn open_params_dialog(
     let etf_open = cx.new(|cx| number_input(window, cx, current.etf_open, zero(), Some(0.0), 0.01));
     let index_open =
         cx.new(|cx| number_input(window, cx, current.index_open, zero(), Some(0.0), 1.0));
-    // The offsets may be negative, so no floor.
-    let index_offset =
-        cx.new(|cx| number_input(window, cx, current.index_offset, zero(), None, 1.0));
-    let long_short_offset =
-        cx.new(|cx| number_input(window, cx, current.long_short_offset, zero(), None, 1.0));
+    // The offsets may be negative, so no floor; each applies to its own
+    // side (Bid / Ask) of the derived break price.
+    let bid_offset = cx.new(|cx| number_input(window, cx, current.bid_offset, zero(), None, 1.0));
+    let ask_offset = cx.new(|cx| number_input(window, cx, current.ask_offset, zero(), None, 1.0));
     let is_short = Rc::new(Cell::new(current.is_short));
     let window_handle = window.window_handle();
 
@@ -70,20 +69,18 @@ pub(super) fn open_params_dialog(
     let committed = Rc::new(Cell::new(false));
     let apply_values: ApplyValues = Rc::new({
         let committed = committed.clone();
-        let index_symbol = index_symbol.clone();
         let etf_symbol = etf_symbol.clone();
         let multiple = multiple.clone();
         let etf_open = etf_open.clone();
         let index_open = index_open.clone();
-        let index_offset = index_offset.clone();
-        let long_short_offset = long_short_offset.clone();
+        let bid_offset = bid_offset.clone();
+        let ask_offset = ask_offset.clone();
         let is_short = is_short.clone();
         move |cx: &mut App| {
             if committed.replace(true) {
                 return;
             }
             let params = LinkParams {
-                index_symbol: symbol_value(&index_symbol.read(cx).value()),
                 etf_symbol: symbol_value(&etf_symbol.read(cx).value()),
                 multiple: parse_f64(&multiple.read(cx).value())
                     .round()
@@ -91,21 +88,20 @@ pub(super) fn open_params_dialog(
                 is_short: is_short.get(),
                 etf_open: parse_f64(&etf_open.read(cx).value()),
                 index_open: parse_f64(&index_open.read(cx).value()),
-                index_offset: parse_f64(&index_offset.read(cx).value()),
-                long_short_offset: parse_f64(&long_short_offset.read(cx).value()),
+                bid_offset: parse_f64(&bid_offset.read(cx).value()),
+                ask_offset: parse_f64(&ask_offset.read(cx).value()),
             };
             on_confirm(params, cx);
         }
     });
 
     for input in [
-        &index_symbol,
         &etf_symbol,
         &multiple,
         &etf_open,
         &index_open,
-        &index_offset,
-        &long_short_offset,
+        &bid_offset,
+        &ask_offset,
     ] {
         let apply_values = apply_values.clone();
         cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -128,7 +124,7 @@ pub(super) fn open_params_dialog(
 
     window.open_dialog(cx, move |dialog, window, cx| {
         if initial_focus.replace(false) {
-            index_symbol.read(cx).focus_handle(cx).focus(window, cx);
+            etf_symbol.read(cx).focus_handle(cx).focus(window, cx);
         }
 
         let muted = cx.theme().muted_foreground;
@@ -177,13 +173,8 @@ pub(super) fn open_params_dialog(
             .child(
                 v_flex()
                     .gap_3()
-                    // Row 1: the two symbols.
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(text_field("app.etf_linkcalc.index_symbol", &index_symbol))
-                            .child(text_field("app.etf_linkcalc.etf_symbol", &etf_symbol)),
-                    )
+                    // Row 1: the ETF symbol.
+                    .child(text_field("app.etf_linkcalc.etf_symbol", &etf_symbol))
                     // Row 2: leverage and direction.
                     .child(
                         h_flex()
@@ -227,15 +218,14 @@ pub(super) fn open_params_dialog(
                             .text_color(muted)
                             .child(tr!("app.etf_linkcalc.opens_desc")),
                     )
-                    // Row 4: the two offsets (both signed).
+                    // Row 4: the two per-side offsets (both signed); the
+                    // Bid one lands on the bid-derived break price, the Ask
+                    // one on the ask-derived one.
                     .child(
                         h_flex()
                             .gap_3()
-                            .child(number_field("app.etf_linkcalc.index_offset", &index_offset))
-                            .child(number_field(
-                                "app.etf_linkcalc.long_short_offset",
-                                &long_short_offset,
-                            )),
+                            .child(number_field("app.etf_linkcalc.bid_offset", &bid_offset))
+                            .child(number_field("app.etf_linkcalc.ask_offset", &ask_offset)),
                     )
                     .child(
                         div()

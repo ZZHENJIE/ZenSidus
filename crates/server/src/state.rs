@@ -24,10 +24,6 @@ pub enum UpstreamCommand {
     UnsubscribeNews,
 }
 
-/// 会话令牌的存活时长:客户端断线后在这个窗口内重连可凭令牌免输动态码。
-/// 超时(或服务端重启、令牌被轮换)则必须重新过 TOTP。
-pub const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
-
 pub struct AppState {
     pub config: Config,
     pub http: reqwest::Client,
@@ -64,13 +60,15 @@ impl AppState {
         token
     }
 
-    /// 客户端凭会话令牌请求重连:令牌有效(且未超 TTL)则**轮换**——移除
-    /// 旧令牌、签发新令牌返回,被盗用的旧令牌只能用一次;无效返回 `None`
-    /// (调用方回 `AuthFail`)。顺手惰性清理超 TTL 的过期令牌。
+    /// 客户端凭会话令牌请求重连:令牌有效(且未超
+    /// `config.session_token_ttl_secs`)则**轮换**——移除旧令牌、签发新令牌
+    /// 返回,被盗用的旧令牌只能用一次;无效返回 `None`(调用方回
+    /// `AuthFail`)。顺手惰性清理超 TTL 的过期令牌。
     pub fn resume_session(&self, token: &str) -> Option<String> {
+        let ttl = Duration::from_secs(self.config.session_token_ttl_secs);
         let mut sessions = self.sessions.lock().unwrap();
         let now = Instant::now();
-        sessions.retain(|_, seen| now.duration_since(*seen) < SESSION_TTL);
+        sessions.retain(|_, seen| now.duration_since(*seen) < ttl);
         sessions.remove(token)?;
         let fresh = uuid::Uuid::new_v4().to_string();
         sessions.insert(fresh.clone(), Instant::now());

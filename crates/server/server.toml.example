@@ -12,6 +12,11 @@ totp_secret = "JBSWY3DPEHPK3PXP"
 # 切勿在任何公网可达的部署配置里打开。
 #dev_skip_totp = true
 
+# 会话令牌有效期(秒):认证成功后服务端下发一个重连令牌,断线后在此窗口内
+# 重连免输动态码;超时(或令牌被轮换、服务端重启)则需重新输入动态码。
+# 默认 1800(30 分钟);设 0 表示令牌不可用于重连。
+#session_token_ttl_secs = 1800
+
 # tracing 过滤级别(RUST_LOG 语法)。
 log_level = "info"
 

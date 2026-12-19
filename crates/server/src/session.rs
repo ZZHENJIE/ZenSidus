@@ -262,8 +262,13 @@ mod tests {
     }
 
     async fn test_state_with(secret: &str, dev_skip_totp: bool) -> Arc<AppState> {
+        test_state_with_toml(secret, dev_skip_totp, "").await
+    }
+
+    /// `extra` 原样插到顶层键区(须自带换行),用于注入额外配置项。
+    async fn test_state_with_toml(secret: &str, dev_skip_totp: bool, extra: &str) -> Arc<AppState> {
         let config: Config = toml::from_str(&format!(
-            "listen = '127.0.0.1:0'\ntotp_secret = '{secret}'\ndev_skip_totp = {dev_skip_totp}\n[alpaca]\nkey_id = 'k'\nsecret = 's'\nfeed = 'iex'\n[finviz]\ntoken = 'f'\n[deepseek]\napi_key = 'd'"
+            "listen = '127.0.0.1:0'\ntotp_secret = '{secret}'\ndev_skip_totp = {dev_skip_totp}\n{extra}[alpaca]\nkey_id = 'k'\nsecret = 's'\nfeed = 'iex'\n[finviz]\ntoken = 'f'\n[deepseek]\napi_key = 'd'"
         ))
         .unwrap();
         let http = reqwest::Client::new();
@@ -476,6 +481,28 @@ mod tests {
     fn decoder_frames(bytes: &[u8]) -> Vec<Frame> {
         let mut decoder = FrameDecoder::new();
         decoder.feed(bytes).unwrap()
+    }
+
+    /// `session_token_ttl_secs` 配置生效:默认(TOML 未写字段,serde
+    /// default 1800)签发后立即可用;TTL=0 则令牌签发即过期,令牌重连
+    /// 回 `AuthFail`(完整 TCP 流程由 session_token_resume_rotates_and_
+    /// rejects_stale 覆盖)。
+    #[tokio::test]
+    async fn session_token_ttl_config_takes_effect() {
+        let state = test_state(TEST_SECRET).await;
+        let token = state.new_session_token();
+        assert!(
+            state.resume_session(&token).is_some(),
+            "default TTL (30 min) must accept a fresh token"
+        );
+
+        let state =
+            test_state_with_toml(TEST_SECRET, false, "session_token_ttl_secs = 0\n").await;
+        let token = state.new_session_token();
+        assert!(
+            state.resume_session(&token).is_none(),
+            "ttl = 0 must expire the token immediately"
+        );
     }
 
     /// 会话令牌重连全流程:首连(TOTP)下发令牌 → 令牌重连免输码且**轮换**
